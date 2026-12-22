@@ -106,3 +106,126 @@ function scanMat(img,model){
  for(let r of result.cards){Object.assign(r,classify(img,r,model));r.M.delete();delete r.M}
  let final={...result,...grid};final.quality=quality(final,img.cols,img.rows);final.timing.endToEndMs=performance.now()-begin;return final;
 }
+
+// Recovery path for oblique photos; original detector remains unchanged for ordinary scans.
+function bluePixels(img){let b=new cv.Mat(img.rows,img.cols,cv.CV_8UC1),p=img.data;for(let i=0,j=0;i<b.data.length;i++,j+=4)b.data[i]=(p[j+2]>p[j]+10&&p[j+2]>p[j+1]+3&&p[j+2]>90)?255:0;return b;}
+function skyRegion(img){
+ let sky=bluePixels(img),opened=new cv.Mat(),dilated=new cv.Mat(),k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(3,3));cv.morphologyEx(sky,opened,cv.MORPH_OPEN,k);k.delete();
+ let side=2*Math.round(Math.max(img.cols,img.rows)*.028)+1;k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(side,side));cv.dilate(opened,dilated,k);k.delete();opened.delete();
+ let lab=new cv.Mat(),st=new cv.Mat(),ce=new cv.Mat(),n=cv.connectedComponentsWithStats(dilated,lab,st,ce),j=0;
+ for(let i=1;i<n;i++)if(!j||st.data32S[i*5+4]>st.data32S[j*5+4])j=i;
+ let ret=null;if(j){let [x,y,w,h,area]=Array.from(st.data32S.slice(j*5,j*5+5));if(area>1500&&w>80&&h>80)ret={x,y,w,h,area};}
+ for(let a of [sky,dilated,lab,st,ce])a.delete();return ret;
+}
+const median=a=>{let b=[...a].sort((x,y)=>x-y),n=b.length;return n%2?b[n>>1]:(b[n/2-1]+b[n/2])/2};
+function warpCard(img,poly){
+ let a=matPts(poly),b=matPts(rect),m=cv.getPerspectiveTransform(a,b),o=new cv.Mat();
+ cv.warpPerspective(img,o,m,new cv.Size(W,H),cv.INTER_CUBIC);a.delete();b.delete();m.delete();return o;
+}
+// A black/grey glyph can be faint and fragmented in a compressed perspective shot.
+// Compare multiple thresholds to numeric-only templates, penalizing tiny fragments;
+// use two strongest corners, rather than treating a weak fragment as a full vote.
+function recoveryRank(card,templates){
+ let byCorner=[];
+ for(let [x,y,flip,right] of [[0,0,false,false],[W-49,0,false,true],[W-49,H-60,true,false],[0,H-60,true,true]]){
+  let roi=card.roi(new cv.Rect(x,y,49,60)),c=new cv.Mat();roi.copyTo(c);roi.delete();if(flip){let rotated=new cv.Mat();cv.rotate(c,rotated,cv.ROTATE_180);c.delete();c=rotated;}
+  let scores=Array(9).fill(0),expected=right?29:20,raw=new Uint8Array(c.data);
+  let pixels=49*60;
+  for(let threshold of [115,145,175,190,205,220,230]){
+   let bw=new cv.Mat(60,49,cv.CV_8UC1),data=bw.data;
+   for(let i=0,j=0;i<pixels;i++,j+=4){let a=raw[j],b=raw[j+1],d=raw[j+2],mx=Math.max(a,b,d),mn=Math.min(a,b,d),gray=.299*a+.587*b+.114*d;data[i]=(gray<threshold&&mx<threshold+30&&mx-mn<65)?255:0;}
+   for(let size of [1,2,3]){
+    let w=new cv.Mat();if(size===1)bw.copyTo(w);else{let k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(size,size));cv.morphologyEx(bw,w,cv.MORPH_CLOSE,k);k.delete()}
+    let lab=new cv.Mat(),st=new cv.Mat(),cent=new cv.Mat(),n=cv.connectedComponentsWithStats(w,lab,st,cent);
+    for(let i=1;i<n;i++){
+     let [xx,yy,ww,hh,area]=Array.from(st.data32S.slice(i*5,i*5+5)),cx=cent.data64F[i*2];
+     if(hh<23||hh>48||ww<3||ww>35||area<15||ww/hh<=.09||ww/hh>=1.05||yy>31||yy+hh<23||Math.abs(cx-expected)>17)continue;
+     let crop=new cv.Mat(hh,ww,cv.CV_8UC1),z=new cv.Mat();
+     let cdata=crop.data,ld=lab.data32S;for(let a=0;a<hh;a++)for(let b=0;b<ww;b++)cdata[a*ww+b]=ld[(yy+a)*49+xx+b]===i?255:0;
+     let wid=Math.max(2,Math.min(28,Math.round(34*ww/hh)));cv.resize(crop,z,new cv.Size(wid,34),0,0,cv.INTER_LINEAR);
+     let mask=new Uint8Array(1200);for(let a=0;a<34;a++)mask.set(z.data.slice(a*wid,(a+1)*wid),(a+3)*30+Math.floor((30-wid)/2));
+     let mass=mask.reduce((a,b)=>a+b,0);let penalty=(yy===0?.10:0)+((xx===0||xx+ww===49)?.08:0)+.003*Math.abs(hh-34)+.0015*Math.abs(cx-expected);
+     for(let v=1;v<=8;v++)for(let tmpl of templates[v]){let overlap=0;for(let a=0;a<1200;a++)overlap+=Math.min(mask[a],tmpl.data[a]);let sc=2*overlap/(mass+tmpl.mass+1)-penalty;if(sc>scores[v])scores[v]=sc;}
+     crop.delete();z.delete();
+    }
+    for(let a of [w,lab,st,cent])a.delete();
+   }
+   bw.delete();
+  }
+  c.delete();byCorner.push(scores);
+ }
+ let ranked=Array.from({length:8},(_,i)=>i+1).map(v=>[v,byCorner.map(s=>s[v]).sort((a,b)=>b-a).slice(0,2).reduce((a,b)=>a+b,0)]).sort((a,b)=>b[1]-a[1]);
+ let margin=ranked[0][1]-ranked[1][1],strength=ranked[0][1];let votes=byCorner.map(s=>s.indexOf(Math.max(...s))).filter(v=>v>0);
+ // A very weak read is left blank; all recovered cards warrant a visual check.
+ return {value:strength>=1.18?ranked[0][0]:null,votes,margins:[margin],uncertain:strength<1.48||margin<.12||new Set(votes).size>1,recoveryStrength:strength,recoveryMargin:margin};
+}
+function verifyRecoveredCell(card,model,ak,bf,db){
+ let b=bluePixels(card),frac=cv.countNonZero(b)/(W*H);b.delete();if(frac<.06)return null;
+ let g=normalize(card),k=new cv.KeyPointVector(),d=new cv.Mat(),empty=new cv.Mat(),pairs=new cv.DMatchVectorVector(),groups=model.species.map(()=>[]);
+ ak.detectAndCompute(g,empty,k,d);if(d.rows>0)bf.knnMatch(d,db,pairs,2);
+ for(let i=0;i<pairs.size();i++){let p=pairs.get(i);if(p.size()>=2){let a=p.get(0),b=p.get(1);if(a.distance<.85*b.distance){let pt=k.get(a.queryIdx).pt;groups[model.labels[a.trainIdx]].push([model.points[a.trainIdx],[pt.x,pt.y]])}}p.delete()}
+ let best=null;
+ for(let i of groups.map((_,i)=>i).sort((a,b)=>groups[b].length-groups[a].length).slice(0,2)){
+  let rows=groups[i];if(rows.length<12)continue;
+  let a=matPts(rows.map(x=>x[0])),b=matPts(rows.map(x=>x[1])),mask=new cv.Mat(),m=cv.findHomography(a,b,cv.RANSAC,4,mask,800,.99);
+  let n=Array.from(mask.data).reduce((s,x)=>s+(x?1:0),0);a.delete();b.delete();mask.delete();
+  if(!m.empty()&&n>=12){let p=transform(rect,m),cen=transform([[W/2,H/2]],m)[0];let area=polyArea(p)/(W*H);
+   if(p.flat().every(Number.isFinite)&&convex(p)&&area>.55&&area<1.5&&distances(cen,[W/2,H/2])<45&&(!best||n>best.inliers))best={species:model.species[i],inliers:n}
+  }m.delete();
+ }
+ for(let a of [g,k,d,empty,pairs])a.delete();
+ return best;
+}
+function recoverPerspective(img,model){
+ let region=skyRegion(img);if(!region)return null;
+ let roi=img.roi(new cv.Rect(region.x,region.y,region.w,region.h)),base=roi.clone();roi.delete();let best=null;
+ for(let stretch of [[1,2.4],[2.4,1]]){
+  let fit=Math.min(1,1500/Math.max(base.cols*stretch[0],base.rows*stretch[1])),warped=new cv.Mat(),ww=Math.round(base.cols*stretch[0]*fit),hh=Math.round(base.rows*stretch[1]*fit);
+  cv.resize(base,warped,new cv.Size(ww,hh),0,0,cv.INTER_CUBIC);
+  let raw=detect(warped,model),layout=reconstruct(raw.cards);
+  let seeds=raw.cards.filter(c=>c.grid&&c.inliers>=9),sx=ww/base.cols,sy=hh/base.rows;
+  for(let c of raw.cards){c.M.delete();delete c.M;c.center=[c.center[0]/sx+region.x,c.center[1]/sy+region.y];c.poly=c.poly.map(p=>[p[0]/sx+region.x,p[1]/sy+region.y])}
+  warped.delete();
+  if(seeds.length<4||new Set(seeds.map(c=>c.grid[0])).size<2||new Set(seeds.map(c=>c.grid[1])).size<2||layout.conflicts.length>1)continue;
+  let ga=matPts(seeds.map(c=>c.grid)),gb=matPts(seeds.map(c=>c.center)),gm=new cv.Mat(),plane=cv.findHomography(ga,gb,cv.RANSAC,5,gm,1200,.995);ga.delete();gb.delete();
+  let inliers=Array.from(gm.data),s=seeds.filter((_,i)=>inliers[i]);gm.delete();
+  if(plane.empty()||s.length<4||s.length<seeds.length*.65){plane.delete();continue}
+  let inv=plane.inv(cv.DECOMP_LU),offs=s.map(c=>transform(c.poly,inv).map((p,i)=>[p[0]-c.grid[0],p[1]-c.grid[1]]));inv.delete();
+  let offsets=Array.from({length:4},(_,i)=>[median(offs.map(p=>p[i][0])),median(offs.map(p=>p[i][1]))]);
+  if(!offsets.flat().every(Number.isFinite)||!convex(offsets)||polyArea(offsets)<.65||polyArea(offsets)>1.35){plane.delete();continue}
+  let xmin=Math.min(...s.map(c=>c.grid[0]))-1,xmax=Math.max(...s.map(c=>c.grid[0]))+1,ymin=Math.min(...s.map(c=>c.grid[1]))-1,ymax=Math.max(...s.map(c=>c.grid[1]))+1;
+  if((xmax-xmin+1)*(ymax-ymin+1)>100){plane.delete();continue}
+  let templates=Object.fromEntries(Object.entries(model.digits).map(([k,a])=>[k,a.map(x=>{let data=from64(x);return {data,mass:data.reduce((s,x)=>s+x,0)}})]));
+  let ak=new cv.AKAZE(),bf=new cv.BFMatcher(cv.NORM_HAMMING,false),db=bank(model),cards=[];ak.setThreshold(.0005);
+  for(let y=ymin;y<=ymax;y++)for(let x=xmin;x<=xmax;x++){
+   let poly=transform(offsets.map(p=>[p[0]+x,p[1]+y]),plane),center=transform([[x,y]],plane)[0];
+   if(!poly.flat().every(Number.isFinite)||!convex(poly)||polyArea(poly)<1000||polyArea(poly)>img.cols*img.rows*.25||intersection(poly,[[0,0],[img.cols,0],[img.cols,img.rows],[0,img.rows]])/polyArea(poly)<.90)continue;
+   let c=warpCard(img,poly),match=verifyRecoveredCell(c,model,ak,bf,db);
+   if(match){let id=recoveryRank(c,templates);cards.push({...match,...id,poly,center,grid:[x,y],recovered:true})}c.delete();
+  }
+  for(let a of [ak,bf,db,plane])a.delete();
+  if(cards.length<s.length)continue;
+  let xs=cards.map(c=>c.grid[0]),ys=cards.map(c=>c.grid[1]),left=Math.min(...xs),top=Math.min(...ys);for(let c of cards)c.grid=[c.grid[0]-left,c.grid[1]-top];
+  // Verify connectivity rather than assume every projected cell belongs to the board.
+  let keys=new Set(cards.map(c=>c.grid.join(','))),queue=[cards[0].grid],seen=new Set([queue[0].join(',')]);
+  while(queue.length){let [x,y]=queue.shift();for(let [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){let q=[x+dx,y+dy],k=q.join(',');if(keys.has(k)&&!seen.has(k)){seen.add(k);queue.push(q)}}}
+  let ret={cards,conflicts:[],disconnected:cards.length-seen.size,recovered:true,seedCount:s.length,timing:{...raw.timing}};
+  ret.quality=quality(ret,img.cols,img.rows);
+  if(!best||ret.cards.length>best.cards.length)best=ret;
+  if(ret.cards.length>=s.length&&ret.disconnected===0)break;
+ }
+ base.delete();return best;
+}
+const normalScan=scanMat;
+scanMat=function(img,model,onProgress){
+ let t=performance.now(),original=normalScan(img,model);
+ if(original.cards.length===0){
+  if(onProgress)onProgress("Correcting perspective — this may take longer…");
+  let result;try{result=recoverPerspective(img,model)}catch(e){console.warn('Perspective recovery failed:',e);}
+  if(result&&result.cards.length>=4&&result.disconnected===0){
+   let q=result.quality;q.status=q.status==='retake'?'retake':'review';q.reasons.unshift('Steep camera angle recovered. Verify every card and number, or retake from directly overhead.');result.timing.endToEndMs=performance.now()-t;return result;
+  }
+  original.quality.reasons=['No clear board found. Hold the phone directly above the cards, fill the frame with the whole board, and retake.'];
+ }
+ original.timing.endToEndMs=performance.now()-t;return original;
+}

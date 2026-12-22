@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='0.3.0', $=s=>document.getElementById(s);
+const VERSION='0.3.1', $=s=>document.getElementById(s);
 let worker,ready=false,job=0,active=null,photoImage=null,original=null,cards=[],history=[],selected=null,addCell=null,showOverlay=true,confirmed=false;
 const colors={'Blue Spruce':'#3c8c9b','Cassia':'#d4b94d','Cherry Blossom':'#cf7f9c','Dogwood':'#9d9c8f','Jacaranda':'#7953a1','Maple':'#d57630','Oak':'#9c7550','Royal Poinciana':'#bb4d4a','Tulip Poplar':'#8eae54','Willow':'#587e45'};
 let species=Object.keys(colors);
@@ -8,6 +8,7 @@ function setBusy(v){$('camera').disabled=v||!ready;$('upload').disabled=v||!read
 function startWorker(){worker=new Worker('worker.js');worker.onmessage=e=>{
  const d=e.data;if(d.type==='ready'){ready=window.ready=true;species=d.species;setBusy(false);status('Ready to scan.')}
  if(d.type==='error'){if(active&&d.id===active.id){active.reject(Error(d.error));active=null}else{status('Recognition could not start: '+d.error);setBusy(false)}}
+ if(d.type==='progress'&&active&&active.id===d.id)status(d.message,true);
  if(d.type==='result'&&active&&active.id===d.id){active.resolve(d.result);active=null}
  };worker.onerror=e=>{if(active){active.reject(Error(e.message));active=null}status('Recognition could not start. Reload the app.');setBusy(false)}}
 startWorker();

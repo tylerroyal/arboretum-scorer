@@ -15,7 +15,7 @@ self.onmessage=e=>{
  try{
   if(!model)throw Error('Recognition is still loading');
   mat=cv.matFromArray(height,width,cv.CV_8UC4,new Uint8Array(pixels));
-  let result=scanMat(mat,model);
+  let result=scanMat(mat,model,message=>self.postMessage({type:"progress",id,message}));
   self.postMessage({type:'result',id,result});
  }catch(err){self.postMessage({type:'error',id,error:String(err)})}
  finally{if(mat)mat.delete()}

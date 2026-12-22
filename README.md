@@ -1,4 +1,4 @@
-# Arboretum Camera Scorer — v0.3.0 (beta)
+# Arboretum Camera Scorer — v0.3.1 (beta)
 
 An unofficial, independently developed scoring companion for the physical Arboretum card game. It is not affiliated with its designer or publisher, and does not reproduce the game or its card artwork.
 
@@ -16,6 +16,7 @@ Camera recognition and score calculations run locally in the browser. The app do
 Use GitHub Pages, **Deploy from a branch**, main, / (root). No backend or build step is needed. All runtime dependencies and assets are bundled. For changes, update the version and cache manifest together.
 
 ## Technical notes
+- v0.3.1 adds an on-device perspective-recovery pass when the ordinary detector finds no cards. It estimates the board plane, verifies candidate cells, and reads the corner numbers. Recovered boards always require review; a direct overhead photo remains the recommended capture method. The recovery pass is slower than a normal scan.
 - The recognition bank contains numerical local-feature descriptors, coordinates, labels, and isolated numeric glyph masks; it contains no card illustrations or source photographs.
 - OpenCV.js 4.12.0 is included under Apache-2.0; see OPENCV-LICENSE.txt.
 - Scoring rules follow the physical game: strictly increasing orthogonal paths with same-species endpoints; base points, starting-1 and ending-8 bonuses, and the pure-species bonus for qualifying paths. Only one maximum-scoring path per eligible species counts; cards can contribute to multiple species.
