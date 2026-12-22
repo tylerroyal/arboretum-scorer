@@ -1,24 +1,80 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#203b2d"><meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"><title>Arboretum Scan Lab</title></head>
-<body><header><div class="brand"><img src="icon-192.png" alt="" width="44" height="44"><div><h1>Arboretum Scan Lab</h1><p>Camera & scoring test · v0.3.2</p></div></div><span id="offline" class="pill">Preparing offline…</span></header>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#203b2d"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css">
+<title>Arboretum Scorer</title>
+</head>
+<body>
+<header class="app-header">
+ <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.0</div></div></div>
+ <div class="header-right"><span id="offline" class="pill">Preparing offline…</span><button id="gameNav" class="header-button" hidden>Scores <span id="gameCount">0</span></button></div>
+</header>
 <main>
-<section class="start"><h2>Scan a board</h2><p>Hold the phone above the board, with all cards in frame. Keep cards aligned and avoid glare. Steep angles may need a retake.</p><div class="actions"><button id="camera" disabled>Take photo</button><button id="upload" disabled class="secondary">Choose photo</button><button id="reset" hidden class="secondary">Clear</button></div><input type="file" accept="image/*" capture="environment" id="cameraInput" hidden><input type="file" accept="image/*" id="fileInput" hidden><div id="status" aria-live="polite" class="status">Loading the local recognition engine…</div></section>
-<section id="report" hidden>
-<div class="results-title"><div><h2 id="resultTitle">Review scan</h2><p id="stats"></p></div><button id="retake" class="secondary">Retake</button></div>
-<div id="warning" aria-live="polite"></div>
-<div class="workspace"><section class="photo-panel"><div class="panelhead"><h3>Photograph</h3><button id="overlay" class="small secondary">Hide overlay</button></div><div class="photo-view"><canvas id="photo" aria-label="Photograph with card detections"></canvas></div></section>
-<section class="board-panel"><div class="panelhead"><h3>Detected board</h3><button id="add" class="secondary small">+ Add card</button></div><div id="gridScroll" class="grid-scroll"><div id="grid"></div></div><div id="unplaced"></div><div id="editor" hidden><h3 id="editorTitle">Edit card</h3><form id="editForm"><div class="editfields"><label>Species<select id="species"></select></label><label>Value<select id="value"></select></label><label>Column<input id="x" type="number" step="1" min="-30" max="30" required></label><label>Row<input id="y" type="number" step="1" min="-30" max="30" required></label></div><div class="actions"><button type="submit">Save card</button><button type="button" class="secondary" id="cancelEdit">Cancel</button><button type="button" class="danger" id="remove">Remove</button></div></form></div><div id="countCheck" hidden><label for="physicalCount">Number of cards on the actual board<input id="physicalCount" type="number" inputmode="numeric" min="1" max="80" step="1" placeholder="Count cards to verify"></label></div><div id="validation"></div><div class="actions"><button id="confirm">Confirm board</button><button class="secondary" id="undo" disabled>Undo</button></div><p class="muted">Verify all cards, including unrecognized ones, before scoring.</p></section></div>
-</section>
-<section id="scoring" class="scoring" hidden>
- <div class="score-heading"><div><h2>Score verified board</h2><p id="scoreSpecies" class="muted"></p></div><div class="score-tally"><span id="scoreTotal">0</span><small>points</small></div></div>
- <h3>Which species may this player score?</h3><p class="muted">Select the species they earned the right to score after comparing hands. Ties may score for every tied player.</p>
- <div id="rights" class="rights"></div><div class="actions rights-tools"><button id="allRights" class="secondary small">Select all</button><button id="clearRights" class="secondary small">Clear selection</button></div>
- <div id="paths" class="paths"></div><div id="pathPreview" class="path-preview"></div>
- <div class="record-row"><label for="playerName">Player name <span>(optional)</span><input id="playerName" type="text" maxlength="40" placeholder="Player 1" autocomplete="off"></label><button id="recordScore">Record 0 points &amp; next player</button></div>
-</section>
-<section id="gameResults" class="scoring game-results" hidden>
- <div class="panelhead"><div><h2>Game results</h2><p id="gameLeader" class="muted"></p></div><button id="newGame" class="secondary small">New game</button></div>
- <div id="playerResults"></div><div class="actions"><button id="removeLastScore" class="secondary small">Undo last recorded player</button><button id="nextScan" class="small">Scan next board</button></div>
- <p class="muted">Highest points ranks first; if tied, the player with more unique species ranks first. Game results disappear when you leave or reload the app.</p>
-</section>
-</main><footer>Photos and scores stay on this device. No uploads or persistent game storage.</footer><script src="scoring.js"></script><script src="app.js"></script><script src="scoring-ui.js"></script></body></html>
+ <section id="start" class="stage start">
+  <div class="welcome">
+   <div class="start-illustration" aria-hidden="true"><img src="icon-192.png" alt="" width="78" height="78"></div>
+   <h2 id="scanTitle">Scan a board</h2><p>Take a photo of one player's arboretum. Keep the whole board in frame and hold your phone directly overhead.</p>
+   <div class="scan-actions"><button id="camera" disabled>Take photo</button><button id="upload" disabled class="secondary">Choose photo</button></div>
+   <p id="status" role="status" class="status">Loading the local recognition engine…</p>
+  </div>
+  <p class="privacy">Works on your device. Photos and scores are not uploaded or saved.</p>
+ </section>
+ <input type="file" accept="image/*" capture="environment" id="cameraInput" hidden><input type="file" accept="image/*" id="fileInput" hidden>
+ <section id="report" class="stage" hidden>
+  <div class="stage-heading"><div><span class="step-label">Review &amp; correct</span><h2 id="resultTitle">Review board</h2><p id="stats" class="muted"></p></div><button id="reset" class="text-button">Start over</button></div>
+  <div id="warning" aria-live="polite"></div>
+  <div id="viewTabs" class="view-tabs" role="group" aria-label="Review view"><button id="boardTab" type="button" aria-pressed="true">Board</button><button id="photoTab" type="button" aria-pressed="false">Photo</button></div>
+  <div id="workspace" class="workspace" data-view="board">
+   <section class="board-panel panel">
+    <div class="panelhead"><h3>Detected cards</h3><div class="tool-actions"><button id="undo" class="small secondary" disabled>Undo</button><button id="add" class="small secondary" aria-pressed="false">+ Add card</button></div></div>
+    <p id="boardHint" class="hint">Tap a card to edit it. Tap an empty space to add one.</p>
+    <div id="gridScroll" class="grid-scroll"><div id="grid"></div></div>
+    <div id="unplaced"></div>
+   </section>
+   <section class="photo-panel panel">
+    <div class="panelhead"><h3>Original photo</h3><button id="overlay" class="small secondary" aria-pressed="true">Hide overlay</button></div>
+    <div class="photo-view"><canvas id="photo" aria-label="Photograph with card detections"></canvas></div>
+    <p class="hint">Tap an identified card to correct it.</p>
+   </section>
+  </div>
+  <div id="countCheck" class="panel count-check" hidden><label for="physicalCount">How many cards are on the actual board?</label><input id="physicalCount" type="number" inputmode="numeric" min="1" max="80" step="1" placeholder="Actual card count"></div>
+  <div id="validation" role="status" class="validation"></div>
+  <div class="action-dock"><div class="dock-inner"><button id="retake" class="secondary">Retake</button><button id="confirm">Continue to scoring</button></div></div>
+ </section>
+ <section id="scoring" class="stage" hidden>
+  <div class="stage-heading"><div><span class="step-label">Score player</span><h2 id="scoreHeading">Select scoring rights</h2><p id="scoreSpecies" class="muted"></p></div><button id="editBoard" class="text-button">Edit board</button></div>
+  <div class="scoring-intro"><p>Check the species this player earned the right to score.</p><div class="tool-actions"><button id="allRights" class="small secondary">Select all</button><button id="clearRights" class="small secondary">Clear</button></div></div>
+  <div id="rights" class="rights"></div>
+  <div id="pathPreview" class="path-preview" hidden></div>
+  <div class="panel player-name"><label for="playerName">Player name <span>(optional)</span></label><input id="playerName" type="text" maxlength="40" placeholder="Player 1" autocomplete="off"></div>
+  <div class="action-dock"><div class="dock-inner"><div class="score-tally"><strong id="scoreTotal">0</strong><span>points</span></div><button id="recordScore">Record score</button></div></div>
+ </section>
+ <section id="gameResults" class="stage" hidden>
+  <div class="stage-heading"><div><span class="step-label">This game</span><h2>Game results</h2><p id="gameLeader" class="muted"></p></div><button id="newGame" class="text-button">New game</button></div>
+  <div class="panel"><div id="playerResults"></div><p id="emptyResults" class="hint" hidden>No players recorded yet.</p></div>
+  <button id="removeLastScore" class="text-button" hidden>Undo last recorded player</button>
+  <p class="hint">Ties are broken by the number of different species on the board.</p>
+  <div class="action-dock"><div class="dock-inner"><button id="resumeBoard" class="secondary" hidden>Return to board</button><button id="nextScan">Scan next board</button></div></div>
+ </section>
+</main>
+<dialog id="editor" class="sheet" aria-labelledby="editorTitle">
+ <form id="editForm" class="sheet-form">
+  <div class="sheet-header"><div class="edit-card-summary"><span id="editBadge" class="edit-badge" aria-hidden="true">?</span><div><h2 id="editorTitle">Edit card</h2><p id="editorSubtitle" class="muted"></p></div></div><button type="button" id="cancelEdit" class="close-button" aria-label="Cancel edit">×</button></div>
+  <div class="sheet-body">
+   <fieldset><legend>Tree species</legend><div id="speciesChoices" class="species-choices"></div></fieldset>
+   <fieldset><legend>Card number</legend><div id="valueChoices" class="value-choices"></div></fieldset>
+   <button id="moveCard" type="button" class="move-button secondary" aria-expanded="false">Move card <span id="positionLabel"></span></button>
+   <section id="positionPicker" class="position-picker" hidden><p class="hint">Tap an empty space to place this card.</p><div class="grid-scroll"><div id="positionGrid"></div></div></section>
+   <p id="editError" class="validation" role="status"></p>
+  </div>
+  <div class="sheet-footer"><button type="button" id="remove" class="danger">Remove</button><button type="submit" id="saveCard">Save card</button></div>
+ </form>
+</dialog>
+<dialog id="retakeMenu" class="sheet compact-sheet" aria-labelledby="retakeTitle">
+ <div class="sheet-header"><h2 id="retakeTitle">Replace photo</h2><button id="closeRetake" class="close-button" aria-label="Cancel retake">×</button></div>
+ <div class="sheet-body scan-actions"><p class="hint">Your current board will be replaced when you scan a new photo.</p><button id="retakeCamera">Take photo</button><button id="retakeUpload" class="secondary">Choose photo</button></div>
+</dialog>
+<script src="scoring.js"></script><script src="app.js"></script><script src="scoring-ui.js"></script>
+</body></html>

@@ -1,51 +1,46 @@
-/* Local-only UI layer. Board verification remains separate from scoring rights. */
+/* Local-only flow. Scoring rights and the verified board are kept separate. */
 let eligibility=new Set(),focusedSpecies=null,gameResults=[],boardPaths=null;
-function resetScore(){eligibility.clear();focusedSpecies=null;boardPaths=null;$('scoring').hidden=true;$('scoreTotal').textContent='0';$('rights').replaceChildren();$('paths').replaceChildren();$('pathPreview').replaceChildren();}
+function resetScore(){eligibility.clear();focusedSpecies=null;boardPaths=null;$('scoreTotal').textContent='0';$('pathPreview').replaceChildren();$('pathPreview').hidden=true;$('scoring').append($('pathPreview'));$('rights').replaceChildren()}
 function openScore(){
  boardPaths=TreeScoring.bestPaths(cards);
  eligibility=new Set([...eligibility].filter(s=>Object.hasOwn(boardPaths,s)));
- $('scoring').hidden=false;renderScoring();
+ if(!boardPaths[focusedSpecies]?.path.length)focusedSpecies=null;
+ renderScoring();
+}
+function explanation(e){
+ if(!e.path.length)return 'No valid path';
+ let p=e.points;return p.base+' cards'+(p.mono?' + '+p.mono+' same-species bonus':'')+(p.start?' + 1 starting at 1':'')+(p.end?' + 2 ending at 8':'');
 }
 function renderScoring(){
- if(!confirmed||!boardPaths){$('scoring').hidden=true;return;}
- let choices=$('rights');choices.replaceChildren();
+ if(!confirmed||!boardPaths)return;
+ const choices=$('rights'),preview=$('pathPreview');
+ // The preview moves with the expanded species, rather than appearing below the whole list.
+ $('scoring').append(preview);preview.hidden=true;choices.replaceChildren();
  const types=Object.keys(boardPaths);
- for(const species of types){
-  const lab=document.createElement('label');lab.className='right-option';lab.style.setProperty('--tree',colors[species]);
-  const cb=document.createElement('input');cb.type='checkbox';cb.checked=eligibility.has(species);cb.value=species;cb.onchange=()=>{
-   if(cb.checked){eligibility.add(species);focusedSpecies=species;}else{eligibility.delete(species);if(focusedSpecies===species)focusedSpecies=null;}
-   renderScoring()
-  };
-  const name=document.createElement('span');name.textContent=species;
-  lab.append(cb,name);choices.append(lab);
- }
  const result=TreeScoring.score(cards,eligibility);
- $('scoreTotal').textContent=result.total;$('scoreSpecies').textContent=result.speciesCount+' species on board (tie-breaker)';
- $('recordScore').textContent='Record '+result.total+' points & next player';
- if(!focusedSpecies||!eligibility.has(focusedSpecies)||!boardPaths[focusedSpecies]){
-  focusedSpecies=result.entries.find(e=>e.path.length)?.species??null;
- }
- let list=$('paths');list.replaceChildren();
- if(!result.entries.length){let p=document.createElement('p');p.className='muted';p.textContent='Choose the species this player won the right to score.';list.append(p)}
- for(const e of result.entries){
-  const row=document.createElement('button');row.type='button';row.className='path-row';row.classList.toggle('active',e.species===focusedSpecies);row.style.setProperty('--tree',colors[e.species]);
-  const label=document.createElement('span');label.className='path-description';let strong=document.createElement('strong');strong.textContent=e.species;label.append(strong);
-  const explanation=document.createElement('small');
-  if(!e.path.length)explanation.textContent='No valid path';
-  else{
-   const p=e.points;explanation.textContent=p.base+' cards'+(p.mono?' + '+p.mono+' same-species bonus':'')+(p.start?' + 1 starting at 1':'')+(p.end?' + 2 ending at 8':'');
+ $('scoreTotal').textContent=result.total;$('scoreSpecies').textContent=result.speciesCount+' species on board · Player '+(gameResults.length+1);
+ $('recordScore').textContent='Record score';$('allRights').disabled=eligibility.size===types.length;$('clearRights').disabled=!eligibility.size;
+ for(const name of types){
+  const e=boardPaths[name]??{path:[],points:{base:0,mono:0,start:0,end:0,total:0}},checked=eligibility.has(name),container=document.createElement('div');container.className='score-row';container.classList.toggle('checked',checked);container.style.setProperty('--tree',colors[name]);
+  const row=document.createElement('div');row.className='score-row-line';const label=document.createElement('label');label.className='right-option';
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=checked;cb.value=name;cb.setAttribute('aria-label',name);
+  cb.onchange=()=>{if(cb.checked)eligibility.add(name);else eligibility.delete(name);if(focusedSpecies===name&&!cb.checked)focusedSpecies=null;renderScoring()};
+  const desc=document.createElement('span');desc.className='score-name';let title=document.createElement('strong');title.textContent=name;let detail=document.createElement('small');detail.textContent=explanation(e);desc.append(title,detail);label.append(cb,desc);row.append(label);
+  let points=document.createElement('strong');points.className='path-points';points.textContent=e.points.total+' pts';points.setAttribute('aria-label',(checked?'Included: ':'Available: ')+e.points.total+' points');row.append(points);
+  if(e.path.length){
+   let button=document.createElement('button');button.type='button';button.className='path-toggle';button.textContent=focusedSpecies===name?'Hide':'Path';button.setAttribute('aria-label',(focusedSpecies===name?'Hide':'View')+' '+name+' path');button.setAttribute('aria-expanded',String(focusedSpecies===name));button.onclick=()=>{focusedSpecies=focusedSpecies===name?null:name;renderScoring()};row.append(button);
   }
-  label.append(explanation);const value=document.createElement('b');value.className='path-points';value.textContent=e.points.total+' pts';row.append(label,value);row.disabled=!e.path.length;row.setAttribute('aria-pressed',String(e.species===focusedSpecies));row.onclick=()=>{focusedSpecies=e.species;renderScoring()};list.append(row)
+  container.append(row);choices.append(container);
+  if(focusedSpecies===name&&e.path.length){container.append(preview);preview.hidden=false;renderPathPreview()}
  }
- renderPathPreview();renderGrid();draw();
 }
 function focusedPath(){return confirmed&&focusedSpecies&&boardPaths?boardPaths[focusedSpecies]?.path??[]:[]}
 function renderPathPreview(){
  const container=$('pathPreview');container.replaceChildren();const path=focusedPath();if(!path.length)return;
- const title=document.createElement('p');title.className='path-title';title.textContent=focusedSpecies+' · '+boardPaths[focusedSpecies].points.total+' points';container.append(title);
+ const title=document.createElement('p');title.className='path-title';title.textContent=focusedSpecies+' · '+boardPaths[focusedSpecies].points.total+' points'+(eligibility.has(focusedSpecies)?'':' (not selected)');container.append(title);
  let grid=document.createElement('div');grid.className='mini-grid';
  const xs=cards.map(c=>c.grid[0]),ys=cards.map(c=>c.grid[1]),left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
- grid.style.gridTemplateColumns='repeat('+(right-left+1)+',minmax(38px,1fr))';
+ grid.style.gridTemplateColumns='repeat('+(right-left+1)+',minmax(35px,1fr))';
  const cells=new Map(cards.map(c=>[c.grid.join(','),c])),order=new Map(path.map((c,i)=>[c.id,i]));
  for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){
   let c=cells.get([x,y].join(',')),el=document.createElement('div');el.className='mini-cell';
@@ -60,16 +55,20 @@ function renderPathPreview(){
  let sequence=document.createElement('p');sequence.className='path-sequence';sequence.textContent=path.map(c=>c.species+' '+c.value).join(' → ');container.append(sequence);
 }
 function renderGame(){
- const panel=$('gameResults');panel.hidden=!gameResults.length;if(!gameResults.length)return;
- const ranked=TreeScoring.rank(gameResults),top=ranked[0],tied=ranked.filter(p=>p.total===top.total&&p.speciesCount===top.speciesCount);
- $('gameLeader').textContent=ranked.length===1?'1 player recorded':tied.length>1?'Tied lead: '+tied.map(p=>p.name).join(', '):'Current leader: '+top.name;
+ $('gameCount').textContent=gameResults.length;$('gameNav').hidden=!gameResults.length||stage==='results';
+ const ranked=TreeScoring.rank(gameResults),top=ranked[0],tied=top?ranked.filter(p=>p.total===top.total&&p.speciesCount===top.speciesCount):[];
+ $('gameLeader').textContent=!ranked.length?'No recorded players':ranked.length===1?'1 player recorded':tied.length>1?'Tied lead: '+tied.map(p=>p.name).join(', '):'Current leader: '+top.name;
+ $('emptyResults').hidden=!!ranked.length;$('removeLastScore').hidden=!ranked.length;
  const list=$('playerResults');list.replaceChildren();
  for(const player of ranked){
   const row=document.createElement('div');row.className='player-result';
   const left=document.createElement('div'),name=document.createElement('strong'),sub=document.createElement('small');name.textContent=player.name;sub.textContent=player.speciesCount+' species · '+(player.entries.filter(e=>e.points.total).map(e=>e.species+' '+e.points.total).join(', ')||'No scoring paths');left.append(name,sub);
   let points=document.createElement('b');points.textContent=player.total+' pts';row.append(left,points);list.append(row);
  }
+ $('resumeBoard').hidden=!original;$('nextScan').textContent=original?'Start another board':'Scan next board';
 }
+const go=showStage;
+showStage=function(next,scroll=true){go(next,scroll);$('gameNav').hidden=!gameResults.length||next==='results';if(next==='results')renderGame()};
 $('allRights').onclick=()=>{eligibility=new Set(Object.keys(boardPaths??{}));renderScoring()};
 $('clearRights').onclick=()=>{eligibility.clear();focusedSpecies=null;renderScoring()};
 $('recordScore').onclick=()=>{
@@ -79,8 +78,10 @@ $('recordScore').onclick=()=>{
  const name=$('playerName').value.trim()||'Player '+(gameResults.length+1);
  gameResults.push({name,total:result.total,speciesCount:result.speciesCount,entries:result.entries.map(({species,points})=>({species,points}))});
  $('playerName').value='';$('playerName').placeholder='Player '+(gameResults.length+1);
- $('reset').click();renderGame();$('gameResults').scrollIntoView({behavior:'smooth',block:'start'});
+ clearBoard();showStage('results');
 };
+$('gameNav').onclick=()=>showStage('results');
+$('resumeBoard').onclick=()=>{if(original){showStage(confirmed?'score':'review');if(confirmed)renderScoring();else render()}else showStage('start')};
 $('removeLastScore').onclick=()=>{gameResults.pop();$('playerName').placeholder='Player '+(gameResults.length+1);renderGame()};
-$('newGame').onclick=()=>{if(gameResults.length&&window.confirm('Clear all recorded player scores?')){gameResults=[];$('playerName').value='';$('playerName').placeholder='Player 1';renderGame()}};
-$('nextScan').onclick=()=>{$('camera').scrollIntoView({behavior:'smooth',block:'center'});$('camera').click()};
+$('newGame').onclick=()=>{if(gameResults.length&&!window.confirm('Clear all recorded player scores?'))return;gameResults=[];$('playerName').value='';$('playerName').placeholder='Player 1';renderGame();if(!original)showStage('start')};
+$('nextScan').onclick=()=>{if(original&&!window.confirm('Discard the current board and start another one?'))return;clearBoard();showStage('start')};
