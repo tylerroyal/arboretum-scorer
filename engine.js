@@ -329,3 +329,45 @@ scanMat=function(img,model,onProgress){
  }
  original.timing.endToEndMs=performance.now()-t;return original;
 }
+
+// Re-read one flagged card from its original-resolution image crop, not the
+// reduced board image. A padded local artwork fit can restore clipped corners.
+function recheckSourceNumber(img,card,model){
+ const templates=Object.fromEntries(Object.entries(model.digits).map(([k,a])=>[k,a.map(x=>{let data=from64(x);return {data,mass:data.reduce((s,x)=>s+x,0)}})]));
+ const poly=card.poly,center=poly.reduce((a,b)=>[a[0]+b[0]/4,a[1]+b[1]/4],[0,0]),area=polyArea(poly),candidates=[];
+ if(!poly.flat().every(Number.isFinite)||!convex(poly)||area<600)return null;
+ const strong=r=>r.value&&r.recoveryStrength>=1.60&&r.recoveryMargin>=.18&&r.votes.filter(v=>v===r.value).length>=3;
+ const add=(r,method)=>{if(strong(r))candidates.push({...r,method})};
+ const evaluate=(p,method)=>{let w=warpCard(img,p);try{const rank=recoveryRank(w,templates);add(rank,method);return rank}finally{w.delete()}};
+ const initial=evaluate(poly,'native');
+ // Do not keep searching once the original pixels strongly support the scan.
+ if(strong(initial)&&initial.value===card.value)return {...initial,method:'native'};
+ let ak=new cv.AKAZE(),bf=new cv.BFMatcher(cv.NORM_HAMMING,false),db=bank(model);ak.setThreshold(.0005);
+ try{
+  for(const scale of [1.12,1.24]){
+   const padded=poly.map(([x,y])=>[center[0]+(x-center[0])*scale,center[1]+(y-center[1])*scale]);
+   let w=warpCard(img,padded),match;
+   try{
+    add(recoveryRank(w,templates),'padding-'+scale);
+    match=verifyRecoveredCell(w,model,ak,bf,db);
+   }finally{w.delete()}
+   if(!match||match.species!==card.species||match.inliers<15)continue;
+   const a=matPts(rect),b=matPts(padded),m=cv.getPerspectiveTransform(a,b);
+   const p=transform(match.localPoly,m);a.delete();b.delete();m.delete();
+   const newArea=polyArea(p);
+   if(!p.flat().every(Number.isFinite)||!convex(p)||newArea<area*.60||newArea>area*1.55||intersection(p,poly)/Math.min(newArea,area)<.75||intersection(p,[[0,0],[img.cols,0],[img.cols,img.rows],[0,img.rows]])/newArea<.97)continue;
+   evaluate(p,'artwork-'+scale);
+   // Two independent rectifications with strong consensus are enough.
+   if(candidates.length>=2&&new Set(candidates.map(c=>c.value)).size===1)break;
+  }
+ }finally{ak.delete();bf.delete();db.delete()}
+ if(!candidates.length)return null;
+ const votes=new Map();for(const c of candidates)votes.set(c.value,(votes.get(c.value)||0)+1);
+ const ranked=[...votes].sort((a,b)=>b[1]-a[1]);
+ if(ranked.length>1&&ranked[0][1]<=ranked[1][1])return null;
+ const choice=candidates.filter(c=>c.value===ranked[0][0]).sort((a,b)=>b.recoveryStrength+b.recoveryMargin-a.recoveryStrength-a.recoveryMargin)[0];
+ // Override conflicting guesses only with corroboration or a very strong
+ // four-corner read on a locally verified artwork homography.
+ if(choice.value!==card.value&&ranked[0][1]<2&&!(choice.method.startsWith('artwork-')&&choice.votes.length===4&&choice.votes.every(v=>v===choice.value)&&choice.recoveryStrength>=1.72&&choice.recoveryMargin>=.22))return null;
+ return choice;
+}

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='0.4.3', $=s=>document.getElementById(s);
+const VERSION='0.4.4', $=s=>document.getElementById(s);
 let worker,ready=false,job=0,active=null,photoImage=null,original=null,cards=[],history=[],selected=null,addCell=null,showOverlay=true,confirmed=false;
 let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board',moving=false,editorAnchor=null;
 const colors={'Blue Spruce':'#3c8c9b','Cassia':'#d4b94d','Cherry Blossom':'#cf7f9c','Dogwood':'#9d9c8f','Jacaranda':'#7953a1','Maple':'#d57630','Oak':'#9c7550','Royal Poinciana':'#bb4d4a','Tulip Poplar':'#8eae54','Willow':'#587e45'};
@@ -50,6 +50,33 @@ function setReviewView(view){
 $('boardTab').onclick=()=>setReviewView('board');
 $('photoTab').onclick=()=>{setReviewView('photo');draw()};
 function scanPixels(data){return new Promise((resolve,reject)=>{let id=++job;active={id,resolve,reject};worker.postMessage({type:'scan',id,pixels:data.data.buffer,width:data.width,height:data.height},[data.data.buffer])})}
+// Crop a few flagged cards from the source image at native detail. The browser
+// never copies the full-resolution photograph into the worker.
+async function recheckNumbers(result,image,board){
+ if(result.quality.status==='retake')return;
+ const sx=image.width/board.width,sy=image.height/board.height,crops=[];
+ for(const [index,c] of result.cards.entries()){
+  if(!c.uncertain||c.clipped||!c.poly)continue;
+  if(c.recoveryStrength>=1.60&&c.recoveryMargin>=.18&&c.votes?.length>=3&&c.votes.every(v=>v===c.value))continue;
+  const xs=c.poly.map(p=>p[0]*sx),ys=c.poly.map(p=>p[1]*sy);
+  const pad=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))*.24;
+  const x=Math.max(0,Math.floor(Math.min(...xs)-pad)),y=Math.max(0,Math.floor(Math.min(...ys)-pad)),w=Math.min(image.width,Math.ceil(Math.max(...xs)+pad))-x,h=Math.min(image.height,Math.ceil(Math.max(...ys)+pad))-y;
+  if(w<1||h<1)continue;
+  const scale=Math.min(1,720/Math.max(w,h)),crop=document.createElement('canvas');crop.width=Math.max(1,Math.round(w*scale));crop.height=Math.max(1,Math.round(h*scale));
+  const ctx=crop.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,x,y,w,h,0,0,crop.width,crop.height);
+  const pixels=ctx.getImageData(0,0,crop.width,crop.height).data.buffer;
+  crops.push({index,species:c.species,value:c.value,poly:c.poly.map(([a,b])=>[(a*sx-x)*crop.width/w,(b*sy-y)*crop.height/h]),pixels,width:crop.width,height:crop.height});
+ }
+ if(!crops.length)return;
+ status('Double-checking uncertain numbers in the original photo…',true);
+ let corrections=await new Promise((resolve,reject)=>{let id=++job;active={id,resolve,reject};worker.postMessage({type:'refine',id,cards:crops},crops.map(c=>c.pixels))});
+ for(const correction of corrections){
+  const c=result.cards[correction.index];if(!c||result.cards.some((other,i)=>i!==correction.index&&other.species===c.species&&other.value===correction.value))continue;
+  // Keep the review flag: this value required an extra recognition attempt.
+  c.initialValue=c.value;c.value=correction.value;c.votes=correction.votes;c.margins=correction.margins;c.sourceNumberRefined=true;
+ }
+}
+
 async function run(source,limit=1500){
  if(!ready)throw Error('Recognition still loading');if(active)throw Error('Scan in progress');
  resetScore();dismissEditor(false);setBusy(true);showStage('start');status('Analyzing photo on this device…',true);
@@ -57,7 +84,7 @@ async function run(source,limit=1500){
  try{
   let image=new Image();image.src=source;await image.decode();let scale=Math.min(1,limit/Math.max(image.width,image.height)),canvas=$('photo');
   canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);let ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,canvas.width,canvas.height);photoImage=image;
-  let r=await scanPixels(ctx.getImageData(0,0,canvas.width,canvas.height));r.timing.fullMs=performance.now()-t;
+  let r=await scanPixels(ctx.getImageData(0,0,canvas.width,canvas.height));try{await recheckNumbers(r,image,canvas)}catch(e){console.warn('Source number check failed:',e)}r.timing.fullMs=performance.now()-t;
   original=r;$('physicalCount').value='';cards=r.cards.map((c,i)=>({...structuredClone(c),id:String(i),manual:false}));
   history=[];selected=null;addCell=null;confirmed=false;adding=false;showOverlay=true;
   $('overlay').textContent='Hide overlay';$('overlay').setAttribute('aria-pressed','true');setReviewView('board');

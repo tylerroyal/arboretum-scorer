@@ -1,4 +1,4 @@
-# Arboretum Camera Scorer — v0.4.3 (beta)
+# Arboretum Camera Scorer — v0.4.4 (beta)
 
 An unofficial, independently developed scoring companion for the physical Arboretum card game. It is not affiliated with its designer or publisher, and does not reproduce the game or its card artwork.
 
@@ -16,6 +16,7 @@ Camera recognition and score calculations run locally in the browser. The app do
 Use GitHub Pages, **Deploy from a branch**, main, / (root). No backend or build step is needed. All runtime dependencies and assets are bundled. For changes, update the version and cache manifest together.
 
 ## Technical notes
+- v0.4.4 rechecks uncertain digits against the original-resolution photo in a local worker, using padded card crops and multiple corner votes. A corrected number remains flagged until reviewed. Run `python tests/source_number_test.py /path/to/private-fixtures` for the distant-photo and simulated low-confidence Maple misread regression.
 - v0.4.3 prioritizes candidate regions associated with identified cards, so unrelated blue objects do not dominate board recovery. In perspective recovery, weak digits on slightly rotated cards are rechecked using local artwork geometry. Online update checks use an uncached release manifest; update.html explicitly installs and verifies the current offline bundle without clearing unrelated site data. Always update VERSION, release.json, index.html marker, and the service worker together. Test an installed older release with `python tests/update_test.py /path/to/v0.4.0`.
 - v0.4.2 retries incomplete scans by cropping and enlarging the likely board before the more expensive perspective recovery. The crop result must improve the count, agree with confident detections, form a connected board, and cover the likely card region. Weak corner-number reads are checked with the multi-threshold numeric matcher. All recovered boards still require review.
 - v0.4.1 anchors the editor at the tapped card, collapses the species picker until needed, and uses the actual displayed board for moves. Accessible row/column labels are one-based relative to the visible grid; internal coordinates remain unchanged.
