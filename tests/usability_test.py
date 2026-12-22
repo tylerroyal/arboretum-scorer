@@ -42,24 +42,45 @@ with tempfile.TemporaryDirectory() as tmp:
   no_overflow();dock_visible('#confirm');assert page.locator('#start').is_hidden() and page.locator('#scoring').is_hidden()
   snapshot('review')
   page.locator('#photoTab').click();assert page.locator('.photo-panel').is_visible() and page.locator('.board-panel').is_hidden()
+  if photo:
+   # Real photo taps should only open the detection which contains the tapped point.
+   xy=page.evaluate("""()=>{let c=cards.find(c=>c.species==='Maple'&&c.value===5),el=$('photo'),r=el.getBoundingClientRect();return {x:r.left+c.center[0]*r.width/el.width,y:r.top+c.center[1]*r.height/el.height}}""")
+   page.mouse.click(xy['x'],xy['y']);assert page.locator('#editor').is_visible()
+   assert page.get_by_role('button',name='Value 5').get_attribute('aria-pressed')=='true';page.locator('#cancelEdit').click()
   page.locator('#boardTab').click();assert page.locator('.board-panel').is_visible()
-  page.get_by_role('button',name='Maple 5 column 4 row 1').click()
+  page.get_by_role('button',name='Maple 5 column 5 row 2').click()
   assert page.locator('#editor').is_visible() and page.locator('#editor').evaluate('(d)=>d.open')
   assert page.get_by_role('button',name='Value 5').get_attribute('aria-pressed')=='true'
+  # The editor opens near the tapped card and stays completely on-screen.
+  def anchored(cell):
+   r=page.locator('#editor').bounding_box();c=cell.bounding_box()
+   viewport=page.viewport_size
+   assert r['x']>=0 and r['y']>=0 and r['x']+r['width']<=viewport['width']+1 and r['y']+r['height']<=viewport['height']+1,(r,viewport)
+   gap=max(r['x']-c['x']-c['width'],c['x']-r['x']-r['width'],r['y']-c['y']-c['height'],c['y']-r['y']-r['height'],0)
+   assert gap<=12,(r,c,gap)
+  anchored(page.locator('#grid [data-grid="4,1"]'))
+  assert page.locator('#speciesChoices').is_hidden()
+  page.locator('#chooseSpecies').click();assert page.locator('#speciesChoices').is_visible();anchored(page.locator('#grid [data-grid="4,1"]'))
+  page.locator('#speciesChoices').get_by_role('button',name='Maple').click();assert page.locator('#speciesChoices').is_hidden()
   snapshot('edit')
   page.get_by_role('button',name='Value 3').click();page.locator('#saveCard').click()
-  assert page.locator('#editor').is_hidden();assert page.get_by_role('button',name='Maple 3 column 4 row 1').is_visible()
-  page.locator('#undo').click();assert page.get_by_role('button',name='Maple 5 column 4 row 1').is_visible()
+  assert page.locator('#editor').is_hidden();assert page.get_by_role('button',name='Maple 3 column 5 row 2').is_visible()
+  page.locator('#undo').click();assert page.get_by_role('button',name='Maple 5 column 5 row 2').is_visible()
   # Cancel is non-destructive, and add uses a real board position.
-  page.get_by_role('button',name='Maple 5 column 4 row 1').click();page.get_by_role('button',name='Value 3').click();page.locator('#cancelEdit').click()
-  assert page.get_by_role('button',name='Maple 5 column 4 row 1').is_visible()
-  page.locator('#add').click();page.get_by_role('button',name='Add card column 0 row 0').click()
+  page.get_by_role('button',name='Maple 5 column 5 row 2').click();page.get_by_role('button',name='Value 3').click();page.locator('#cancelEdit').click()
+  assert page.get_by_role('button',name='Maple 5 column 5 row 2').is_visible()
+  # A cancelled move preserves both position and any unsaved changes.
+  page.get_by_role('button',name='Maple 5 column 5 row 2').click();page.locator('#moveCard').click()
+  assert page.locator('#editor').is_hidden() and page.locator('#confirm').is_disabled()
+  page.locator('#add').click();assert page.get_by_role('button',name='Maple 5 column 5 row 2').is_visible()
+  page.locator('#add').click();page.locator('#grid [data-grid="0,0"]').click()
   page.locator('#speciesChoices').get_by_role('button',name='Oak').click();page.get_by_role('button',name='Value 3').click();page.locator('#saveCard').click()
   assert page.locator('#stats').inner_text().startswith('11 cards')
-  page.get_by_role('button',name='Oak 3 column 0 row 0').click();page.locator('#moveCard').click()
-  page.get_by_role('button',name='Place card column 0 row 2').click();page.locator('#saveCard').click()
-  assert page.get_by_role('button',name='Oak 3 column 0 row 2').is_visible()
-  page.get_by_role('button',name='Oak 3 column 0 row 2').click();page.locator('#remove').click();assert page.locator('#stats').inner_text().startswith('10 cards')
+  page.get_by_role('button',name='Oak 3 column 1 row 1').click();page.locator('#moveCard').click()
+  assert page.locator('#editor').is_hidden() and page.locator('#confirm').is_disabled()
+  page.locator('#grid [data-grid="0,2"]').click();assert page.locator('#editor').is_visible();page.locator('#saveCard').click()
+  assert page.get_by_role('button',name='Oak 3 column 1 row 3').is_visible()
+  page.get_by_role('button',name='Oak 3 column 1 row 3').click();page.locator('#remove').click();assert page.locator('#stats').inner_text().startswith('10 cards')
   page.locator('#confirm').click();assert page.locator('#scoring').is_visible() and page.locator('#report').is_hidden()
   assert page.locator('#scoreTotal').inner_text()=='0'
   page.get_by_role('checkbox',name='Maple',exact=True).check();assert page.locator('#scoreTotal').inner_text()=='5'
@@ -71,11 +92,14 @@ with tempfile.TemporaryDirectory() as tmp:
   page.locator('#clearRights').click();assert page.locator('#scoreTotal').inner_text()=='0'
   page.get_by_role('checkbox',name='Maple',exact=True).check();page.get_by_role('checkbox',name='Tulip Poplar',exact=True).check()
   page.locator('#editBoard').click();assert page.locator('#report').is_visible()
-  page.get_by_role('button',name='Maple 5 column 4 row 1').click();page.get_by_role('button',name='Value 3').click();page.locator('#saveCard').click()
+  page.get_by_role('button',name='Maple 5 column 5 row 2').click();page.get_by_role('button',name='Value 3').click();page.locator('#saveCard').click()
   page.locator('#confirm').click();assert page.locator('#scoreTotal').inner_text()=='8'
   page.locator('#editBoard').click();page.locator('#undo').click();page.locator('#confirm').click();assert page.locator('#scoreTotal').inner_text()=='9'
   dock_visible('#recordScore');no_overflow()
   page.set_viewport_size({'width':844,'height':390});no_overflow();dock_visible('#recordScore');snapshot('landscape')
+  page.locator('#editBoard').click()
+  target=page.locator('#grid [data-grid="4,1"]');target.click();anchored(target)
+  page.locator('#cancelEdit').click();page.locator('#confirm').click()
   page.locator('#playerName').fill('Tyler');page.locator('#recordScore').click();assert page.locator('#gameResults').is_visible()
   assert 'Tyler' in page.locator('#playerResults').inner_text() and '9 pts' in page.locator('#playerResults').inner_text()
   page.locator('#nextScan').click();assert page.locator('#start').is_visible() and page.locator('#gameNav').is_visible()
@@ -94,6 +118,6 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator('#fileInput').set_input_files(photo);page.locator('#report').wait_for(state='visible',timeout=120000)
    page.locator('#confirm').click();page.locator('#allRights').click();assert page.locator('#scoreTotal').inner_text()=='9'
   assert not errors,errors
-  print('PASS: scan, review, modal edit, cancel, add, move, remove, undo, score, path preview, results, incomplete scan safeguard and offline cold load.',flush=True)
+  print('PASS: scan, review, anchored edit, species picker, cancel, add, move, remove, undo, score, path preview, results, incomplete scan safeguard and offline cold load.',flush=True)
   browser.close()
  server.shutdown()

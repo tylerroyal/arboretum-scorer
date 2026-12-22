@@ -13,3 +13,29 @@ main{max-width:1120px;margin:auto;padding:20px 16px calc(112px + var(--safe-bott
 @media(orientation:landscape) and (max-height:500px){main{padding-top:10px;padding-bottom:86px}.sheet{max-height:96dvh;max-width:720px}.sheet-header{padding:8px 14px}.sheet-body{padding:10px 14px}.sheet-footer{padding:7px 14px calc(7px + var(--safe-bottom))}.species-choices{grid-template-columns:repeat(5,1fr)}.welcome{padding:16px;margin-top:0}.start-illustration{display:none}.welcome p{margin:7px 0 12px}.action-dock{padding-top:7px;padding-bottom:calc(7px + var(--safe-bottom))}}
 
 @media(max-width:360px){.value-choices{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* Compact contextual editor, positioned next to the selection by app.js. */
+.card-popover{position:fixed;inset:auto;margin:0;width:288px;max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);padding:0;border:1px solid #bdccba;border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:0 6px 28px #122a2250;overflow:hidden}
+.card-popover::backdrop{background:#152b1d18}
+.card-popover .sheet-form{max-height:inherit;display:flex;flex-direction:column}
+.popover-header{display:flex;justify-content:space-between;align-items:center;padding:6px 10px 4px 13px;border-bottom:1px solid var(--border);flex-shrink:0}
+.popover-header h2{font-size:1.05rem;line-height:1.2;letter-spacing:-.015em}
+.popover-header .close-button{width:40px;min-height:40px;height:40px;background:transparent}
+.popover-body{padding:9px 11px;overflow:auto;min-height:0;overscroll-behavior:contain}
+.species-trigger{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:7px 10px;min-height:44px;font-size:.9rem}
+.species-trigger #editorSubtitle{flex:1}
+.species-trigger .species-dot{background:var(--tree);width:14px;height:14px;border-radius:50%;flex-shrink:0}
+.card-popover .species-choices{margin-top:6px;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.card-popover .species-choice{min-height:44px;padding:6px;font-size:.76rem}
+.card-popover .species-choice[aria-pressed=true]{padding:5px}
+.card-popover .species-choice .dot{width:10px;height:10px}
+.card-popover fieldset{padding:0;border:0;margin:9px 0 0;min-width:0}
+.card-popover legend{font-size:.76rem;font-weight:680;margin-bottom:5px;color:var(--muted)}
+.card-popover .value-choices{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.card-popover .value-choice{min-height:44px;font-size:1rem}
+.card-popover .validation{font-size:.74rem;margin:7px 0 0}
+.popover-actions{display:flex;gap:6px;padding:9px 11px;border-top:1px solid var(--border);flex-shrink:0}
+.popover-actions button{padding:6px 9px;font-size:.8rem;min-height:44px;border-radius:9px}
+.popover-actions #saveCard{flex:1}
+.cell.move-destination{outline:3px solid var(--green);outline-offset:-2px;background:#e4f0df}
+@media(orientation:landscape) and (max-height:500px){.card-popover .species-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}

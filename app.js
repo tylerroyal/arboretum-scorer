@@ -1,7 +1,7 @@
 'use strict';
-const VERSION='0.4.0', $=s=>document.getElementById(s);
+const VERSION='0.4.1', $=s=>document.getElementById(s);
 let worker,ready=false,job=0,active=null,photoImage=null,original=null,cards=[],history=[],selected=null,addCell=null,showOverlay=true,confirmed=false;
-let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board';
+let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board',moving=false,editorAnchor=null;
 const colors={'Blue Spruce':'#3c8c9b','Cassia':'#d4b94d','Cherry Blossom':'#cf7f9c','Dogwood':'#9d9c8f','Jacaranda':'#7953a1','Maple':'#d57630','Oak':'#9c7550','Royal Poinciana':'#bb4d4a','Tulip Poplar':'#8eae54','Willow':'#587e45'};
 let species=Object.keys(colors);
 function status(message,working=false){$('status').textContent=message;$('status').classList.toggle('working',working)}
@@ -17,6 +17,7 @@ async function offlineReady(){if(!('serviceWorker' in navigator)||!('caches' in 
  try{await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;const c=await caches.open('arboretum-scan-lab-'+VERSION),urls=['./','index.html','app.js','scoring.js','scoring-ui.js','style.css','worker.js','engine.js','opencv.js','model.json','manifest.webmanifest','icon-192.png','icon-512.png'];if((await Promise.all(urls.map(u=>c.match(new URL(u,location.href))))).every(Boolean)){$('offline').textContent='Offline ready';$('offline').classList.add('ready')}else $('offline').textContent='Offline not ready'}catch{$('offline').textContent='Offline not ready'}}
 offlineReady();
 function showStage(next,scroll=true){
+ if(next!=='review'&&draft)dismissEditor(false);
  stage=next;
  for(const [id,name] of [['start','start'],['report','review'],['scoring','score'],['gameResults','results']])$(id).hidden=name!==next;
  if(next!=='results')lastBoardStage=next;
@@ -61,21 +62,51 @@ function boardBounds(expand=0,extra=null){
 function gridColumns(g,count,min=49,max=100){g.style.gridTemplateColumns='repeat('+count+', minmax('+min+'px, 1fr))';g.style.minWidth=(count*min+(count-1)*5)+'px';g.style.maxWidth=(count*max+(count-1)*5)+'px'}
 function adjacent(x,y,ignore=null){const placed=cards.filter(c=>c.id!==ignore&&c.grid);return !placed.length||placed.some(c=>Math.abs(c.grid[0]-x)+Math.abs(c.grid[1]-y)===1)}
 function saveUndo(){history.push(structuredClone(cards));confirmed=false;$('undo').disabled=false}
-function choose(c){if(!c||stage!=='review')return;adding=false;selected=c.id;openEditor(c)}
-function addAt(x,y){if(stage!=='review')return;adding=false;selected=null;openEditor(null,[x,y])}
-function openEditor(c,position=null){
+// Anchor to the actual clicked cell (or photo pixel), not a fixed screen edge.
+function choose(c,anchor){if(!c||stage!=='review')return;selected=c.id;openEditor(c,null,anchor)}
+function addAt(x,y,anchor){if(stage!=='review')return;selected=null;openEditor(null,[x,y],anchor)}
+function boundsOf(anchor){
+ if(anchor instanceof Element)return anchor.getBoundingClientRect();
+ return anchor||{left:innerWidth/2,right:innerWidth/2,top:innerHeight/2,bottom:innerHeight/2};
+}
+function positionEditor(){
+ const dialog=$('editor');if(!dialog.open)return;
+ const r=boundsOf(editorAnchor),v=window.visualViewport,vl=v?.offsetLeft??0,vt=v?.offsetTop??0,vw=v?.width??innerWidth,vh=v?.height??innerHeight;
+ const pad=10,gap=7,edge=vl+vw-pad,bottom=vt+vh-pad;
+ dialog.style.maxWidth=Math.max(0,vw-2*pad)+'px';dialog.style.maxHeight=Math.max(0,vh-2*pad)+'px';
+ const w=dialog.offsetWidth,h=dialog.offsetHeight,cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+ let left=cx-w/2,top,side;
+ // Prefer the space above or below the selected cell; on short screens use its side.
+ if(r.bottom+gap+h<=bottom){top=r.bottom+gap;side='below'}
+ else if(r.top-gap-h>=vt+pad){top=r.top-gap-h;side='above'}
+ else if(r.right+gap+w<=edge){left=r.right+gap;top=cy-h/2;side='right'}
+ else if(r.left-gap-w>=vl+pad){left=r.left-gap-w;top=cy-h/2;side='left'}
+ else{top=cy-h/2;side='overlap'}
+ left=Math.max(vl+pad,Math.min(left,edge-w));top=Math.max(vt+pad,Math.min(top,bottom-h));
+ dialog.style.left=left+'px';dialog.style.top=top+'px';dialog.dataset.side=side;
+}
+function setSpeciesPicker(open){$('speciesChoices').hidden=!open;$('chooseSpecies').setAttribute('aria-expanded',String(open));if($('editor').open)positionEditor()}
+$('chooseSpecies').onclick=()=>setSpeciesPicker($('speciesChoices').hidden);
+function refreshSelection(){for(const cell of $('grid').children){cell.classList.toggle('selected',!!selected&&cell.dataset.id===selected);cell.classList.toggle('move-destination',!!draft?.grid&&cell.dataset.grid===draft.grid.join(',')&&cell.dataset.id!==selected)}draw()}
+function openEditor(c,position=null,anchor=null){
  draft={id:c?.id??null,species:c?.species??null,value:c?.value??null,grid:c?.grid?[...c.grid]:position?[...position]:null};
  $('editorTitle').textContent=c?'Edit card':'Add card';$('remove').hidden=!c;
  $('speciesChoices').replaceChildren();for(const name of species){
-  const b=document.createElement('button');b.type='button';b.className='species-choice';b.dataset.species=name;b.style.setProperty('--tree',colors[name]);let dot=document.createElement('span');dot.className='dot';dot.setAttribute('aria-hidden','true');let label=document.createElement('span');label.textContent=name;b.append(dot,label);b.onclick=()=>{draft.species=name;updateDraft()};$('speciesChoices').append(b);
+  const b=document.createElement('button');b.type='button';b.className='species-choice';b.dataset.species=name;b.style.setProperty('--tree',colors[name]);let dot=document.createElement('span');dot.className='dot';dot.setAttribute('aria-hidden','true');let label=document.createElement('span');label.textContent=name;b.append(dot,label);b.onclick=()=>{draft.species=name;updateDraft();setSpeciesPicker(false)};$('speciesChoices').append(b);
  }
  $('valueChoices').replaceChildren();for(let v=1;v<=8;v++){
   const b=document.createElement('button');b.type='button';b.className='value-choice';b.dataset.value=v;b.textContent=v;b.setAttribute('aria-label','Value '+v);b.onclick=()=>{draft.value=v;updateDraft()};$('valueChoices').append(b);
  }
- setPositionPicker(!draft.grid);updateDraft();renderGrid();draw();
- if(!$('editor').open)$('editor').showModal();
- $('editor').querySelector('.sheet-body').scrollTop=0;
+ showEditor(anchor,!draft.species);
 }
+function showEditor(anchor,expandSpecies=false){
+ editorAnchor=anchor;setSpeciesPicker(expandSpecies);updateDraft();refreshSelection();
+ if(!$('editor').open)$('editor').showModal();
+ $('editor').querySelector('.popover-body').scrollTop=0;positionEditor();
+}
+window.addEventListener('resize',positionEditor);
+window.visualViewport?.addEventListener('resize',positionEditor);
+window.visualViewport?.addEventListener('scroll',positionEditor);
 function draftProblems(){
  let problems=[];if(!draft.species||!draft.value)problems.push('Choose a species and number.');
  if(!draft.grid)problems.push('Choose a position on the board.');
@@ -87,26 +118,27 @@ function updateDraft(){
  if(!draft)return;
  for(const b of $('speciesChoices').children)b.setAttribute('aria-pressed',String(b.dataset.species===draft.species));
  for(const b of $('valueChoices').children)b.setAttribute('aria-pressed',String(Number(b.dataset.value)===draft.value));
- $('editBadge').textContent=draft.value??'?';$('editBadge').style.setProperty('--tree',colors[draft.species]??'#a7bca0');
- $('editorSubtitle').textContent=(draft.species??'Choose a species')+(draft.value?' · '+draft.value:'');
- const old=cards.find(c=>c.id===draft.id)?.grid;
- $('positionLabel').textContent=draft.grid?(old&&!sameGrid(old,draft.grid)?'New position selected':'Position selected'):'Choose space';
+ $('editBadge').style.setProperty('--tree',colors[draft.species]??'#a7bca0');
+ $('editorSubtitle').textContent=draft.species??'Choose tree';
+ $('moveCard').textContent=draft.grid?'Move':'Place';
  const problems=draftProblems();$('editError').textContent=problems.join(' ');$('saveCard').disabled=!!problems.length;
- if(!$('positionPicker').hidden)renderPositionGrid();
+ positionEditor();
 }
-function setPositionPicker(open){$('positionPicker').hidden=!open;$('moveCard').setAttribute('aria-expanded',String(open));if(open&&draft)renderPositionGrid()}
-$('moveCard').onclick=()=>setPositionPicker($('positionPicker').hidden);
-function renderPositionGrid(){
- let g=$('positionGrid'),b=boardBounds(1,draft.grid);g.replaceChildren();gridColumns(g,b.right-b.left+1,40,64);
- for(let y=b.top;y<=b.bottom;y++)for(let x=b.left;x<=b.right;x++){
-  let p=[x,y],current=sameGrid(p,draft.grid),other=cards.find(c=>c.id!==draft.id&&sameGrid(c.grid,p)),el=document.createElement('button');el.type='button';el.className='cell';
-  if(other){el.classList.add('filled');el.style.setProperty('--tree',colors[other.species]);el.textContent=other.value??'?';el.disabled=true;el.setAttribute('aria-label',other.species+' '+other.value+' occupied')}
-  else{el.textContent=current?'✓':'+';el.classList.toggle('current',current);el.setAttribute('aria-label','Place card column '+x+' row '+y);el.setAttribute('aria-pressed',String(current));el.onclick=()=>{draft.grid=p;updateDraft();setPositionPicker(false)}}
-  g.append(el);
- }
+$('moveCard').onclick=()=>{
+ if(!draft)return;
+ // Keep the unsaved draft, but select its destination on the real board.
+ $('editor').close();editorAnchor=null;moving=true;adding=false;setReviewView('board');render();
+ $('gridScroll').scrollIntoView({block:'nearest',inline:'nearest'});
+};
+function placeDraft(x,y,anchor){
+ if(!moving||!draft)return;
+ draft.grid=[x,y];moving=false;
+ // Keep the expanded grid while the popup is anchored to its clicked destination.
+ adding=true;showEditor(anchor,!draft.species);
 }
-function dismissEditor(redraw=true){selected=null;addCell=null;draft=null;if($('editor').open)$('editor').close();if(redraw&&original){renderGrid();draw()}}
+function dismissEditor(redraw=true){selected=null;addCell=null;draft=null;moving=false;adding=false;editorAnchor=null;if($('editor').open)$('editor').close();if(redraw&&original)render()}
 $('editor').addEventListener('cancel',e=>{e.preventDefault();dismissEditor()});
+$('editor').addEventListener('click',e=>{if(e.target===$('editor')){const r=$('editor').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissEditor()}});
 $('cancelEdit').onclick=()=>dismissEditor();
 $('editForm').onsubmit=e=>{
  e.preventDefault();if(!draft||draftProblems().length)return;saveUndo();
@@ -116,20 +148,20 @@ $('editForm').onsubmit=e=>{
 };
 $('remove').onclick=()=>{if(!draft?.id)return;saveUndo();cards=cards.filter(c=>c.id!==draft.id);adding=false;dismissEditor(false);render()};
 function renderGrid(){
- let g=$('grid'),scroll=$('gridScroll'),left=scroll.scrollLeft;g.replaceChildren();let b=boardBounds(adding?1:0);gridColumns(g,b.right-b.left+1);
+ let g=$('grid'),scroll=$('gridScroll'),left=scroll.scrollLeft;g.replaceChildren();let b=boardBounds(adding||moving?1:0);gridColumns(g,b.right-b.left+1);
  for(let y=b.top;y<=b.bottom;y++)for(let x=b.left;x<=b.right;x++){
-  let list=cards.filter(c=>sameGrid(c.grid,[x,y])),c=list[0],el=document.createElement('button');el.className='cell';el.type='button';
+  let list=cards.filter(c=>sameGrid(c.grid,[x,y])),c=list[0],el=document.createElement('button');el.className='cell';el.type='button';el.dataset.grid=x+','+y;let location='column '+(x-b.left+1)+' row '+(y-b.top+1);
   if(c){
-   el.classList.add('filled');el.style.setProperty('--tree',colors[c.species]);if(c.uncertain||c.clipped||!c.value||list.length>1)el.classList.add('review');if(list.some(v=>v.id===selected))el.classList.add('selected');
-   let num=document.createElement('span');num.className='num';num.textContent=c.value??'?';let sp=document.createElement('span');sp.className='sp';sp.textContent=(b.right-b.left+1>=6?({'Jacaranda':'Jacar.','Royal Poinciana':'Royal P.'}[c.species]||c.species):c.species)+(list.length>1?' +'+(list.length-1):'');el.append(num,sp);el.onclick=()=>choose(c);el.setAttribute('aria-label',c.species+' '+(c.value??'unknown')+' column '+x+' row '+y);
+   el.classList.add('filled');el.dataset.id=c.id;el.style.setProperty('--tree',colors[c.species]);if(c.uncertain||c.clipped||!c.value||list.length>1)el.classList.add('review');if(list.some(v=>v.id===selected))el.classList.add('selected');
+   let num=document.createElement('span');num.className='num';num.textContent=c.value??'?';let sp=document.createElement('span');sp.className='sp';sp.textContent=(b.right-b.left+1>=6?({'Jacaranda':'Jacar.','Royal Poinciana':'Royal P.'}[c.species]||c.species):c.species)+(list.length>1?' +'+(list.length-1):'');el.append(num,sp);el.disabled=moving&&c.id!==draft?.id;el.onclick=()=>moving?placeDraft(x,y,el):choose(c,el);el.setAttribute('aria-label',c.species+' '+(c.value??'unknown')+' '+location);
   }else{
-   let available=adjacent(x,y);el.disabled=!available;let p=document.createElement('span');p.className='plus';p.textContent=available?'+':'';el.append(p);el.classList.toggle('add-target',adding&&available);el.onclick=()=>addAt(x,y);el.setAttribute('aria-label','Add card column '+x+' row '+y);
+   let available=moving||adjacent(x,y);el.disabled=!available;let p=document.createElement('span');p.className='plus';p.textContent=available?'+':'';el.append(p);el.classList.toggle('add-target',(adding||moving)&&available);el.onclick=()=>moving?placeDraft(x,y,el):addAt(x,y,el);el.setAttribute('aria-label',(moving?'Place card ':'Add card ')+location);
   }g.append(el);
  }
  scroll.scrollLeft=left;
  let u=$('unplaced');u.replaceChildren();let issues=cards.filter(c=>!c.grid||cards.filter(d=>sameGrid(d.grid,c.grid)).length>1);
- for(let c of issues){let b=document.createElement('button');b.className='secondary';b.textContent=c.species+' '+(c.value??'?')+(c.grid?' · collision':' · unplaced');b.onclick=()=>choose(c);u.append(b)}
- $('add').setAttribute('aria-pressed',String(adding));$('add').textContent=adding?'Cancel add':'+ Add card';$('boardHint').textContent=adding?'Tap a highlighted empty space to add a card.':'Tap a card to edit it. Tap an empty space to add one.';
+ for(let c of issues){let b=document.createElement('button');b.className='secondary';b.textContent=c.species+' '+(c.value??'?')+(c.grid?' · collision':' · unplaced');b.disabled=moving;b.onclick=()=>choose(c,b);u.append(b)}
+ $('add').setAttribute('aria-pressed',String(adding||moving));$('add').textContent=moving?'Cancel move':adding?'Cancel add':'+ Add card';$('boardHint').textContent=moving?'Tap an empty space to move this card.':adding?'Tap a highlighted empty space to add a card.':'Tap a card to edit it. Tap an empty space to add one.';
 }
 function validate(){
  let problems=[];if(!cards.length)problems.push('No cards.');if(cards.some(c=>!c.value||!c.grid))problems.push('Every card needs a value and position.');
@@ -146,16 +178,26 @@ function render(){
  $('stats').textContent=cards.length+' cards'+(history.length?' · '+history.length+' edits':'');
  let problems=validate();$('countCheck').hidden=!q.incomplete;
  if(q.incomplete&&(!Number.isInteger(Number($('physicalCount').value))||Number($('physicalCount').value)!==cards.length))problems.push('Enter the actual card count and make the grid match.');
- $('validation').textContent=problems.join(' ');$('confirm').disabled=!!problems.length||q.status==='retake'&&!q.incomplete&&history.length===0;
+ $('validation').textContent=problems.join(' ');$('confirm').disabled=moving||!!problems.length||q.status==='retake'&&!q.incomplete&&history.length===0;
  $('undo').disabled=!history.length;renderGrid();draw();
 }
 $('undo').onclick=()=>{if(history.length){cards=history.pop();confirmed=false;adding=false;dismissEditor(false);render()}};
-$('add').onclick=()=>{setReviewView('board');adding=!adding;renderGrid();if(adding&&!cards.length)addAt(0,0)};
+$('add').onclick=()=>{if(moving){dismissEditor();return}setReviewView('board');adding=!adding;renderGrid();if(adding&&!cards.length)addAt(0,0,$('grid').querySelector('[data-grid="0,0"]'))};
 $('overlay').onclick=()=>{showOverlay=!showOverlay;$('overlay').textContent=showOverlay?'Hide overlay':'Show overlay';$('overlay').setAttribute('aria-pressed',String(showOverlay));draw()};
 $('physicalCount').oninput=()=>render();
 $('confirm').onclick=()=>{if($('confirm').disabled||validate().length)return;confirmed=true;adding=false;dismissEditor(false);openScore();showStage('score')};
 $('editBoard').onclick=()=>{confirmed=false;adding=false;showStage('review');render()};
-$('photo').onclick=e=>{if(!photoImage||!showOverlay||stage!=='review')return;let r=e.currentTarget.getBoundingClientRect(),x=(e.clientX-r.left)*$('photo').width/r.width,y=(e.clientY-r.top)*$('photo').height/r.height;let found=cards.filter(c=>c.center).sort((a,b)=>Math.hypot(a.center[0]-x,a.center[1]-y)-Math.hypot(b.center[0]-x,b.center[1]-y))[0];if(found&&Math.hypot(found.center[0]-x,found.center[1]-y)<Math.min($('photo').width,$('photo').height)*.2)choose(found)};
+function insidePolygon(x,y,poly){
+ let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+  const [xi,yi]=poly[i],[xj,yj]=poly[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)inside=!inside;
+ }return inside;
+}
+$('photo').onclick=e=>{
+ if(!photoImage||!showOverlay||stage!=='review')return;
+ let r=e.currentTarget.getBoundingClientRect(),x=(e.clientX-r.left)*$('photo').width/r.width,y=(e.clientY-r.top)*$('photo').height/r.height;
+ let found=cards.filter(c=>c.center&&c.poly&&insidePolygon(x,y,c.poly)).sort((a,b)=>Math.hypot(a.center[0]-x,a.center[1]-y)-Math.hypot(b.center[0]-x,b.center[1]-y))[0];
+ if(found)choose(found,{left:e.clientX-8,right:e.clientX+8,top:e.clientY-8,bottom:e.clientY+8});
+};
 function pick(input){input.value='';input.click()}
 $('camera').onclick=()=>pick($('cameraInput'));$('upload').onclick=()=>pick($('fileInput'));
 $('retake').onclick=()=>$('retakeMenu').showModal();$('closeRetake').onclick=()=>$('retakeMenu').close();

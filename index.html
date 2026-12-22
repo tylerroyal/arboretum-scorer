@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="app-header">
- <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.0</div></div></div>
+ <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.1</div></div></div>
  <div class="header-right"><span id="offline" class="pill">Preparing offline…</span><button id="gameNav" class="header-button" hidden>Scores <span id="gameCount">0</span></button></div>
 </header>
 <main>
@@ -59,17 +59,16 @@
   <div class="action-dock"><div class="dock-inner"><button id="resumeBoard" class="secondary" hidden>Return to board</button><button id="nextScan">Scan next board</button></div></div>
  </section>
 </main>
-<dialog id="editor" class="sheet" aria-labelledby="editorTitle">
+<dialog id="editor" class="card-popover" aria-labelledby="editorTitle">
  <form id="editForm" class="sheet-form">
-  <div class="sheet-header"><div class="edit-card-summary"><span id="editBadge" class="edit-badge" aria-hidden="true">?</span><div><h2 id="editorTitle">Edit card</h2><p id="editorSubtitle" class="muted"></p></div></div><button type="button" id="cancelEdit" class="close-button" aria-label="Cancel edit">×</button></div>
-  <div class="sheet-body">
-   <fieldset><legend>Tree species</legend><div id="speciesChoices" class="species-choices"></div></fieldset>
-   <fieldset><legend>Card number</legend><div id="valueChoices" class="value-choices"></div></fieldset>
-   <button id="moveCard" type="button" class="move-button secondary" aria-expanded="false">Move card <span id="positionLabel"></span></button>
-   <section id="positionPicker" class="position-picker" hidden><p class="hint">Tap an empty space to place this card.</p><div class="grid-scroll"><div id="positionGrid"></div></div></section>
+  <div class="popover-header"><h2 id="editorTitle">Edit card</h2><button type="button" id="cancelEdit" class="close-button" aria-label="Cancel edit">×</button></div>
+  <div class="popover-body">
+   <button type="button" id="chooseSpecies" class="species-trigger secondary" aria-expanded="false"><span id="editBadge" class="species-dot" aria-hidden="true"></span><span id="editorSubtitle">Choose tree</span><span aria-hidden="true">⌄</span></button>
+   <div id="speciesChoices" class="species-choices" hidden></div>
+   <fieldset><legend>Number</legend><div id="valueChoices" class="value-choices"></div></fieldset>
    <p id="editError" class="validation" role="status"></p>
   </div>
-  <div class="sheet-footer"><button type="button" id="remove" class="danger">Remove</button><button type="submit" id="saveCard">Save card</button></div>
+  <div class="popover-actions"><button type="button" id="remove" class="danger">Remove</button><button id="moveCard" type="button" class="secondary">Move</button><button type="submit" id="saveCard">Save</button></div>
  </form>
 </dialog>
 <dialog id="retakeMenu" class="sheet compact-sheet" aria-labelledby="retakeTitle">
