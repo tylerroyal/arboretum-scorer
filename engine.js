@@ -108,14 +108,23 @@ function scanMat(img,model){
 }
 
 // Recovery path for oblique photos; original detector remains unchanged for ordinary scans.
-function bluePixels(img){let b=new cv.Mat(img.rows,img.cols,cv.CV_8UC1),p=img.data;for(let i=0,j=0;i<b.data.length;i++,j+=4)b.data[i]=(p[j+2]>p[j]+10&&p[j+2]>p[j+1]+3&&p[j+2]>90)?255:0;return b;}
-function skyRegion(img){
+function bluePixels(img){let b=new cv.Mat(img.rows,img.cols,cv.CV_8UC1),p=img.data,d=b.data;for(let i=0,j=0;i<d.length;i++,j+=4)d[i]=(p[j+2]>p[j]+10&&p[j+2]>p[j+1]+3&&p[j+2]>90)?255:0;return b;}
+function skyRegion(img,cards=[]){
  let sky=bluePixels(img),opened=new cv.Mat(),dilated=new cv.Mat(),k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(3,3));cv.morphologyEx(sky,opened,cv.MORPH_OPEN,k);k.delete();
- let side=2*Math.round(Math.max(img.cols,img.rows)*.028)+1;k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(side,side));cv.dilate(opened,dilated,k);k.delete();opened.delete();
+ let side=2*Math.round(Math.max(img.cols,img.rows)*.028)+1;k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(side,side));cv.dilate(opened,dilated,k);k.delete();
  let lab=new cv.Mat(),st=new cv.Mat(),ce=new cv.Mat(),n=cv.connectedComponentsWithStats(dilated,lab,st,ce),j=0;
  for(let i=1;i<n;i++)if(!j||st.data32S[i*5+4]>st.data32S[j*5+4])j=i;
- let ret=null;if(j){let [x,y,w,h,area]=Array.from(st.data32S.slice(j*5,j*5+5));if(area>1500&&w>80&&h>80)ret={x,y,w,h,area};}
- for(let a of [sky,dilated,lab,st,ce])a.delete();return ret;
+ let ret=null;if(j){let [x,y,w,h,area]=Array.from(st.data32S.slice(j*5,j*5+5));if(area>1500&&w>80&&h>80){
+  // Measure the lightly filtered sky pixels inside the largest connected candidate board.
+  // A generous polygon envelope tolerates the ordinary detector's slightly noisy corners.
+  const polys=cards.filter(c=>c.poly&&c.poly.flat().every(Number.isFinite)).map(c=>{let p=c.poly.map(([a,b])=>[c.center[0]+(a-c.center[0])*1.14,c.center[1]+(b-c.center[1])*1.14]);return {p,lo:Math.min(...p.map(z=>z[0])),hi:Math.max(...p.map(z=>z[0])),top:Math.min(...p.map(z=>z[1])),bottom:Math.max(...p.map(z=>z[1])),sign:Math.sign(signedArea(p))}});
+  let blue=opened.data,L=lab.data32S,total=0,covered=0;
+  for(let yy=y;yy<y+h;yy+=3)for(let xx=x;xx<x+w;xx+=3){let i=yy*img.cols+xx;if(!blue[i]||L[i]!==j)continue;total++;
+   if(polys.some(q=>xx>=q.lo&&xx<=q.hi&&yy>=q.top&&yy<=q.bottom&&q.p.every((a,k)=>{let b=q.p[(k+1)%4];return ((b[0]-a[0])*(yy-a[1])-(b[1]-a[1])*(xx-a[0]))*q.sign>=0})))covered++;
+  }
+  ret={x,y,w,h,area,bluePixels:total*9,coveredFraction:total?covered/total:0};
+ }}
+ for(let a of [sky,opened,dilated,lab,st,ce])a.delete();return ret;
 }
 const median=a=>{let b=[...a].sort((x,y)=>x-y),n=b.length;return n%2?b[n>>1]:(b[n/2-1]+b[n/2])/2};
 function warpCard(img,poly){
@@ -176,10 +185,10 @@ function verifyRecoveredCell(card,model,ak,bf,db){
  for(let a of [g,k,d,empty,pairs])a.delete();
  return best;
 }
-function recoverPerspective(img,model){
- let region=skyRegion(img);if(!region)return null;
+function recoverPerspective(img,model,region,partial=false){
+ region=region||skyRegion(img);if(!region)return null;
  let roi=img.roi(new cv.Rect(region.x,region.y,region.w,region.h)),base=roi.clone();roi.delete();let best=null;
- for(let stretch of [[1,2.4],[2.4,1]]){
+ for(let stretch of (partial?[[1,1.5],[1,2.4],[2.4,1]]:[[1,2.4],[2.4,1],[1,1.5]])){
   let fit=Math.min(1,1500/Math.max(base.cols*stretch[0],base.rows*stretch[1])),warped=new cv.Mat(),ww=Math.round(base.cols*stretch[0]*fit),hh=Math.round(base.rows*stretch[1]*fit);
   cv.resize(base,warped,new cv.Size(ww,hh),0,0,cv.INTER_CUBIC);
   let raw=detect(warped,model),layout=reconstruct(raw.cards);
@@ -211,21 +220,30 @@ function recoverPerspective(img,model){
   while(queue.length){let [x,y]=queue.shift();for(let [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){let q=[x+dx,y+dy],k=q.join(',');if(keys.has(k)&&!seen.has(k)){seen.add(k);queue.push(q)}}}
   let ret={cards,conflicts:[],disconnected:cards.length-seen.size,recovered:true,seedCount:s.length,timing:{...raw.timing}};
   ret.quality=quality(ret,img.cols,img.rows);
-  if(!best||ret.cards.length>best.cards.length)best=ret;
-  if(ret.cards.length>=s.length&&ret.disconnected===0)break;
+  let evidence=skyRegion(img,ret.cards);ret.coverage=evidence?.coveredFraction??null;
+  if(ret.disconnected===0&&ret.quality.status!=='retake'&&(!best||ret.cards.length>best.cards.length||(ret.cards.length===best.cards.length&&ret.coverage>best.coverage)))best=ret;
+  if(ret.cards.length>=s.length&&ret.disconnected===0&&ret.coverage>=.90)break;
  }
  base.delete();return best;
 }
 const normalScan=scanMat;
 scanMat=function(img,model,onProgress){
- let t=performance.now(),original=normalScan(img,model);
- if(original.cards.length===0){
-  if(onProgress)onProgress("Correcting perspective — this may take longer…");
-  let result;try{result=recoverPerspective(img,model)}catch(e){console.warn('Perspective recovery failed:',e);}
-  if(result&&result.cards.length>=4&&result.disconnected===0){
-   let q=result.quality;q.status=q.status==='retake'?'retake':'review';q.reasons.unshift('Steep camera angle recovered. Verify every card and number, or retake from directly overhead.');result.timing.endToEndMs=performance.now()-t;return result;
+ let t=performance.now(),original=normalScan(img,model),evidence=skyRegion(img,original.cards);
+ original.coverage=evidence?.coveredFraction??null;
+ const missing=e=>e&&e.bluePixels>=1800&&e.coveredFraction<.90;
+ const incomplete=original.cards.length<3||missing(evidence);
+ const scattered=original.cards.length>=4&&(original.quality.overlaps.length>0||original.quality.collisions.length>0||original.disconnected>Math.max(1,original.cards.length*.2));
+ if(incomplete&&!scattered){
+  if(onProgress)onProgress("Checking for missed cards and correcting perspective…");
+  let result;try{result=recoverPerspective(img,model,evidence,original.cards.length>0)}catch(e){console.warn('Perspective recovery failed:',e);}
+  if(result&&result.cards.length>=4&&result.cards.length>original.cards.length&&result.disconnected===0&&result.quality.status!=='retake'){
+   let q=result.quality;
+   if(result.coverage!==null&&result.coverage<.90){q.status='retake';q.incomplete=true;q.reasons.unshift('More cards may be visible than recognized. Retake from overhead or add missing cards and verify every position.');}
+   else {q.status='review';q.reasons.unshift('Perspective recovered. Verify every card and number, or retake from directly overhead.');}
+   result.timing.endToEndMs=performance.now()-t;return result;
   }
-  original.quality.reasons=['No clear board found. Hold the phone directly above the cards, fill the frame with the whole board, and retake.'];
+  original.quality.status='retake';original.quality.incomplete=true;
+  original.quality.reasons.unshift(original.cards.length?'Scan may be incomplete: retake from directly overhead, or enter the actual number of cards and correct the grid.':'No clear board found. Hold the phone directly above the cards, fill the frame with the whole board, and retake.');
  }
  original.timing.endToEndMs=performance.now()-t;return original;
 }

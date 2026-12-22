@@ -1,4 +1,4 @@
-# Arboretum Camera Scorer — v0.3.1 (beta)
+# Arboretum Camera Scorer — v0.3.2 (beta)
 
 An unofficial, independently developed scoring companion for the physical Arboretum card game. It is not affiliated with its designer or publisher, and does not reproduce the game or its card artwork.
 
@@ -16,10 +16,11 @@ Camera recognition and score calculations run locally in the browser. The app do
 Use GitHub Pages, **Deploy from a branch**, main, / (root). No backend or build step is needed. All runtime dependencies and assets are bundled. For changes, update the version and cache manifest together.
 
 ## Technical notes
-- v0.3.1 adds an on-device perspective-recovery pass when the ordinary detector finds no cards. It estimates the board plane, verifies candidate cells, and reads the corner numbers. Recovered boards always require review; a direct overhead photo remains the recommended capture method. The recovery pass is slower than a normal scan.
+- v0.3.2 checks whether the detected polygons account for the likely card area. A very small or visibly incomplete scan triggers the on-device perspective-recovery pass, even when some cards were recognized. If recovery remains incomplete, the app requests a retake or matching physical card count before scoring. The coverage estimate is a heuristic, not a guarantee that all cards were found. Recovered boards always require review. The recovery pass is slower than a normal scan; overhead photos remain recommended.
 - The recognition bank contains numerical local-feature descriptors, coordinates, labels, and isolated numeric glyph masks; it contains no card illustrations or source photographs.
 - OpenCV.js 4.12.0 is included under Apache-2.0; see OPENCV-LICENSE.txt.
 - Scoring rules follow the physical game: strictly increasing orthogonal paths with same-species endpoints; base points, starting-1 and ending-8 bonuses, and the pure-species bonus for qualifying paths. Only one maximum-scoring path per eligible species counts; cards can contribute to multiple species.
 - Scoring tests: run `node tests/scoring_test.cjs`. This includes rule-specific cases and 300 seeded, randomized board comparisons against an independent scorer.
+- Optional recognition regression: run `python tests/recognition_regression.py /path/to/private-fixtures` with Playwright and Chromium installed. The script specifies expected labels, grid positions, input filenames and retake behavior; private test photographs are not included in this repository. It also tests the incomplete-scan manual correction guard.
 - Recognition has been exercised in desktop browsers and an iPhone. The installed iPhone PWA still needs independent airplane-mode testing; real-world accuracy depends on board layout, lighting, and edition.
 - Rules references: [Z-Man rules](https://images-cdn.zmangames.com/us-east-1/filer_public/09/29/09290f24-d01b-4da1-bd55-761940330214/zm1203_arboretum_rules.pdf), [Board Game Arena](https://boardgamearena.com/gamepanel?game=arboretum).
