@@ -227,13 +227,64 @@ function recoverPerspective(img,model,region,partial=false){
  base.delete();return best;
 }
 const normalScan=scanMat;
+// Recheck weak corner reads using the existing multi-threshold glyph matcher.
+function refineWeakNumbers(img,result,model){
+ const candidates=result.cards.filter(c=>c.uncertain&&(c.votes.length<2||new Set(c.votes).size>1));
+ if(!candidates.length)return result;
+ let templates=Object.fromEntries(Object.entries(model.digits).map(([k,a])=>[k,a.map(x=>{let data=from64(x);return {data,mass:data.reduce((s,x)=>s+x,0)}})]));
+ for(const c of candidates){
+  if(c.clipped)continue;
+  let card=warpCard(img,c.poly),rank;
+  try{rank=recoveryRank(card,templates)}finally{card.delete()}
+  if(rank.value&&rank.recoveryStrength>=1.60&&rank.recoveryMargin>=.18&&rank.votes.filter(v=>v===rank.value).length>=3){
+   const changed=c.value!==rank.value;
+   c.value=rank.value;c.votes=rank.votes;c.margins=rank.margins;c.numberRefined=true;
+   // Preserve uncertainty about weak artwork geometry, or when independent reads disagree.
+   c.uncertain=changed||c.inliers<15||rank.votes.some(v=>v!==rank.value);
+  }
+ }
+ result.quality=quality(result,img.cols,img.rows);return result;
+}
+// Reframe and enlarge the candidate board, instead of spending feature extraction
+// on the surrounding table. This helps smaller/distant boards and repeated species.
+function recoverZoom(img,model,region,original){
+ if(!region||region.bluePixels<1800)return null;
+ const pad=Math.round(Math.max(region.w,region.h)*.18);
+ let x=Math.max(0,region.x-pad),y=Math.max(0,region.y-pad),right=Math.min(img.cols,region.x+region.w+pad),bottom=Math.min(img.rows,region.y+region.h+pad);
+ // Only retry when reframing materially increases card size and limits cost.
+ const w=right-x,h=bottom-y,scale=1500/Math.max(w,h);
+ if(scale<1.16||w*h>img.cols*img.rows*.82)return null;
+ const roi=img.roi(new cv.Rect(x,y,w,h)),zoom=new cv.Mat();
+ try{
+  const zw=Math.round(w*scale),zh=Math.round(h*scale);
+  cv.resize(roi,zoom,new cv.Size(zw,zh),0,0,cv.INTER_CUBIC);
+  let result=normalScan(zoom,model);
+  refineWeakNumbers(zoom,result,model);
+  if(result.cards.length<3||result.cards.length<=original.cards.length||result.disconnected||result.quality.status==='retake'||result.quality.duplicates.length||result.cards.some(c=>!c.grid||!c.value))return null;
+  const sx=zw/w,sy=zh/h,map=([a,b])=>[a/sx+x,b/sy+y];
+  for(const c of result.cards){c.poly=c.poly.map(map);c.center=map(c.center)}
+  // Do not replace trusted original detections with incompatible identities.
+  if(original.cards.some(c=>!c.uncertain&&!result.cards.some(d=>d.species===c.species&&d.value===c.value&&distances(d.center,c.center)<Math.sqrt(polyArea(c.poly))*.35)))return null;
+  result.quality=quality(result,img.cols,img.rows);if(result.quality.status==='retake'||result.quality.clipped.length)return null;
+  result.coverage=skyRegion(img,result.cards)?.coveredFraction??null;
+  if(result.coverage===null||result.coverage<.94)return null;
+  result.recovered=true;result.recoveryMethod='zoom';result.quality.status='review';
+  result.quality.reasons.unshift('Board enlarged to recover missed cards. Verify every position and number.');
+  return result;
+ }finally{roi.delete();zoom.delete()}
+}
+
 scanMat=function(img,model,onProgress){
  let t=performance.now(),original=normalScan(img,model),evidence=skyRegion(img,original.cards);
+ refineWeakNumbers(img,original,model);
  original.coverage=evidence?.coveredFraction??null;
  const missing=e=>e&&e.bluePixels>=1800&&e.coveredFraction<.90;
  const incomplete=original.cards.length<3||missing(evidence);
  const scattered=original.cards.length>=4&&(original.quality.overlaps.length>0||original.quality.collisions.length>0||original.disconnected>Math.max(1,original.cards.length*.2));
  if(incomplete&&!scattered){
+  // A tightly framed retry is much cheaper than a full perspective search.
+  let zoom;try{if(onProgress)onProgress("Checking the board more closely…");zoom=recoverZoom(img,model,evidence,original)}catch(e){console.warn('Board zoom recovery failed:',e)}
+  if(zoom){zoom.timing.endToEndMs=performance.now()-t;return zoom}
   if(onProgress)onProgress("Checking for missed cards and correcting perspective…");
   let result;try{result=recoverPerspective(img,model,evidence,original.cards.length>0)}catch(e){console.warn('Perspective recovery failed:',e);}
   if(result&&result.cards.length>=4&&result.cards.length>original.cards.length&&result.disconnected===0&&result.quality.status!=='retake'){

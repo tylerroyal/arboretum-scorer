@@ -1,4 +1,4 @@
-# Arboretum Camera Scorer — v0.4.1 (beta)
+# Arboretum Camera Scorer — v0.4.2 (beta)
 
 An unofficial, independently developed scoring companion for the physical Arboretum card game. It is not affiliated with its designer or publisher, and does not reproduce the game or its card artwork.
 
@@ -16,6 +16,7 @@ Camera recognition and score calculations run locally in the browser. The app do
 Use GitHub Pages, **Deploy from a branch**, main, / (root). No backend or build step is needed. All runtime dependencies and assets are bundled. For changes, update the version and cache manifest together.
 
 ## Technical notes
+- v0.4.2 retries incomplete scans by cropping and enlarging the likely board before the more expensive perspective recovery. The crop result must improve the count, agree with confident detections, form a connected board, and cover the likely card region. Weak corner-number reads are checked with the multi-threshold numeric matcher. All recovered boards still require review.
 - v0.4.1 anchors the editor at the tapped card, collapses the species picker until needed, and uses the actual displayed board for moves. Accessible row/column labels are one-based relative to the visible grid; internal coordinates remain unchanged.
 - v0.4.0 reorganizes the mobile workflow into capture, review/edit, scoring, and results. Recognition and the scoring engine are unchanged from v0.3.2.
 - v0.3.2 checks whether the detected polygons account for the likely card area. A very small or visibly incomplete scan triggers the on-device perspective-recovery pass, even when some cards were recognized. If recovery remains incomplete, the app requests a retake or matching physical card count before scoring. The coverage estimate is a heuristic, not a guarantee that all cards were found. Recovered boards always require review. The recovery pass is slower than a normal scan; overhead photos remain recommended.
