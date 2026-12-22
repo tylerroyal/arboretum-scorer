@@ -70,6 +70,15 @@ try:
                 two=next(c for c in result['cards'] if c['species']=='Cherry Blossom' and c['value']==2)
                 assert two.get('numberRefined') and two['votes'].count(2)>=3,two
             print(filename,limit,len(result['cards']),result['quality']['status'],round(result['timing']['fullMs']/1000,2),'seconds',flush=True)
+        # Distant board in a cluttered photo with a large unrelated blue region
+        # and a rotated lower card. Recovery should anchor to detected cards.
+        filename='five-card-distant.jpeg'
+        src='data:image/jpeg;base64,'+base64.b64encode((FIXTURES/filename).read_bytes()).decode()
+        result=page.evaluate('(src)=>run(src)',src)
+        actual=[(*c['grid'],c['species'],c['value']) for c in result['cards']]
+        assert sorted(actual)==sorted(FIVE),(filename,actual,FIVE)
+        assert result['quality']['status']=='review' and page.locator('#confirm').is_enabled()
+        print(filename,len(result['cards']),result['quality']['status'],round(result['timing']['fullMs']/1000,2),'seconds',flush=True)
         # Simulate a failed partial scan so the manual-correction guard has a direct test.
         page.evaluate("""() => {original={quality:{status:'retake',incomplete:true,reasons:['Incomplete scan']},timing:{endToEndMs:1000}};cards=[{species:'Maple',value:1,grid:[0,0],id:'a'}];history=[];confirmed=false;document.querySelector('#report').hidden=false;render()}""")
         assert page.locator('#physicalCount').is_visible()

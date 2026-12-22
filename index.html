@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-app-version="0.4.3">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#203b2d"><meta name="apple-mobile-web-app-capable" content="yes">
@@ -8,10 +8,11 @@
 </head>
 <body>
 <header class="app-header">
- <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.2</div></div></div>
+ <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.3</div></div></div>
  <div class="header-right"><span id="offline" class="pill">Preparing offline…</span><button id="gameNav" class="header-button" hidden>Scores <span id="gameCount">0</span></button></div>
 </header>
 <main>
+ <div id="updateNotice" class="notice update-notice" hidden role="status"><span>Update available.</span><button id="updateNow" class="secondary small">Update app</button></div>
  <section id="start" class="stage start">
   <div class="welcome">
    <div class="start-illustration" aria-hidden="true"><img src="icon-192.png" alt="" width="78" height="78"></div>
@@ -20,6 +21,7 @@
    <p id="status" role="status" class="status">Loading the local recognition engine…</p>
   </div>
   <p class="privacy">Works on your device. Photos and scores are not uploaded or saved.</p>
+  <div class="update-link"><button id="checkUpdate" class="text-button">Check for updates</button></div>
  </section>
  <input type="file" accept="image/*" capture="environment" id="cameraInput" hidden><input type="file" accept="image/*" id="fileInput" hidden>
  <section id="report" class="stage" hidden>

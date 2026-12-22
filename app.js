@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='0.4.2', $=s=>document.getElementById(s);
+const VERSION='0.4.3', $=s=>document.getElementById(s);
 let worker,ready=false,job=0,active=null,photoImage=null,original=null,cards=[],history=[],selected=null,addCell=null,showOverlay=true,confirmed=false;
 let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board',moving=false,editorAnchor=null;
 const colors={'Blue Spruce':'#3c8c9b','Cassia':'#d4b94d','Cherry Blossom':'#cf7f9c','Dogwood':'#9d9c8f','Jacaranda':'#7953a1','Maple':'#d57630','Oak':'#9c7550','Royal Poinciana':'#bb4d4a','Tulip Poplar':'#8eae54','Willow':'#587e45'};
@@ -14,8 +14,27 @@ function startWorker(){worker=new Worker('worker.js');worker.onmessage=e=>{
  };worker.onerror=e=>{if(active){active.reject(Error(e.message));active=null}status('Recognition could not start. Reload the app.');setBusy(false)}}
 startWorker();
 async function offlineReady(){if(!('serviceWorker' in navigator)||!('caches' in window)){$('offline').textContent='Offline unavailable';return}
- try{await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;const c=await caches.open('arboretum-scan-lab-'+VERSION),urls=['./','index.html','app.js','scoring.js','scoring-ui.js','style.css','worker.js','engine.js','opencv.js','model.json','manifest.webmanifest','icon-192.png','icon-512.png'];if((await Promise.all(urls.map(u=>c.match(new URL(u,location.href))))).every(Boolean)){$('offline').textContent='Offline ready';$('offline').classList.add('ready')}else $('offline').textContent='Offline not ready'}catch{$('offline').textContent='Offline not ready'}}
+ try{await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});await navigator.serviceWorker.ready;const c=await caches.open('arboretum-scan-lab-'+VERSION),urls=['./','index.html','app.js','scoring.js','scoring-ui.js','style.css','worker.js','engine.js','opencv.js','model.json','manifest.webmanifest','icon-192.png','icon-512.png'];if((await Promise.all(urls.map(u=>c.match(new URL(u,location.href))))).every(Boolean)){$('offline').textContent='Offline ready';$('offline').classList.add('ready')}else $('offline').textContent='Offline not ready'}catch{$('offline').textContent='Offline not ready'}}
 offlineReady();
+// Check a tiny uncached release manifest without transmitting photos or scores.
+async function checkRelease(){
+ try{
+  const r=await fetch('release.json?check='+Date.now(),{cache:'no-store'});if(!r.ok)return;
+  const release=await r.json();
+  if(typeof release.version==='string'&&release.version!==VERSION){
+   $('updateNotice').hidden=false;$('updateNotice').querySelector('span').textContent='Version '+release.version+' is available.';
+  }
+ }catch{} // Offline play remains fully available.
+}
+function openUpdater(){
+ if((original||active||gameResults.length)&&!window.confirm('Updating will leave this unsaved game. Continue?'))return;
+ location.assign('update.html?from='+VERSION+'&check='+Date.now());
+}
+$('checkUpdate').onclick=openUpdater;$('updateNow').onclick=openUpdater;
+checkRelease();
+window.addEventListener('online',checkRelease);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkRelease()});
+
 function showStage(next,scroll=true){
  if(next!=='review'&&draft)dismissEditor(false);
  stage=next;

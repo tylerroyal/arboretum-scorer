@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#203b2d"><title>Update Arboretum</title>
+<style>
+:root{font:16px/1.5 system-ui,-apple-system,sans-serif;color:#203b2d;background:#f4f5ef}*{box-sizing:border-box}body{margin:0;padding:48px 18px;min-height:100dvh;display:grid;place-items:start center}main{width:min(100%,420px);border-radius:20px;border:1px solid #dce3d8;background:white;padding:24px}h1{font-size:1.6rem;letter-spacing:-.035em;margin:0 0 12px}p{color:#596e60;margin:0 0 16px}button,a{display:block;width:100%;font:inherit;font-weight:680;text-align:center;padding:12px 16px;border-radius:10px;border:1px solid #315f46;min-height:46px;text-decoration:none}button{background:#315f46;color:white;cursor:pointer}button:disabled{opacity:.5}a{margin-top:10px;color:#315f46;background:white}[hidden]{display:none!important}.small{font-size:.83rem;margin-top:16px;color:#65776a}
+</style></head>
+<body><main><h1>Update Arboretum</h1><p id="message" role="status">Checking the latest published version…</p><button id="install" disabled>Update &amp; open</button><a href="./">Return to scorer</a><p class="small">This downloads a new offline copy of the app. Your photos are never uploaded. An open, unsaved game will not be restored.</p></main>
+<script>
+'use strict';
+const message=document.getElementById('message'),button=document.getElementById('install');
+let version=null;
+const nap=ms=>new Promise(r=>setTimeout(r,ms));
+async function latest(){
+ const r=await fetch('release.json?check='+Date.now(),{cache:'no-store'});
+ if(!r.ok)throw Error('The new version has not published yet.');
+ const d=await r.json();
+ if(!/^\d+\.\d+\.\d+$/.test(d.version))throw Error('Release information is not ready.');
+ return d.version;
+}
+function workerVersion(worker){return new Promise(resolve=>{
+ if(!worker){resolve(null);return}
+ const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();resolve(null)},700);
+ channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.version??null)};
+ try{worker.postMessage({type:'version'},[channel.port2])}catch{clearTimeout(timer);resolve(null)}
+})}
+async function init(){
+ try{version=await latest();message.textContent='Latest published version: v'+version+'.';button.disabled=false}
+ catch(e){message.textContent='Could not check the latest release. Connect to the internet, then reopen this page. The previous offline copy has not been removed.';button.disabled=true}
+}
+button.onclick=async()=>{
+ button.disabled=true;message.textContent='Downloading v'+version+' and preparing offline access…';
+ try{
+  version=await latest();
+  if(!('serviceWorker' in navigator)||!('caches' in window))throw Error('This browser cannot prepare offline access. Try opening in Safari.');
+  const reg=await navigator.serviceWorker.register('sw.js',{scope:'./',updateViaCache:'none'});
+  // Explicitly check for a newer worker, even when an old one controls this page.
+  await reg.update();
+  const end=Date.now()+90000;
+  while(Date.now()<end){
+   if(await workerVersion(reg.active)===version&&await workerVersion(navigator.serviceWorker.controller)===version){
+    message.textContent='Version '+version+' is ready. Opening scorer…';
+    location.replace(new URL('./?updated='+version,location.href));return;
+   }
+   await nap(450);
+  }
+  throw Error('The update did not finish. The previous offline version is still available.');
+ }catch(e){message.textContent=e.message+' Try again while connected to the internet.';button.disabled=false;button.textContent='Try again'}
+};
+init();
+</script></body></html>

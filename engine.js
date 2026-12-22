@@ -114,6 +114,19 @@ function skyRegion(img,cards=[]){
  let side=2*Math.round(Math.max(img.cols,img.rows)*.028)+1;k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(side,side));cv.dilate(opened,dilated,k);k.delete();
  let lab=new cv.Mat(),st=new cv.Mat(),ce=new cv.Mat(),n=cv.connectedComponentsWithStats(dilated,lab,st,ce),j=0;
  for(let i=1;i<n;i++)if(!j||st.data32S[i*5+4]>st.data32S[j*5+4])j=i;
+ // Prefer the blue component actually associated with recognized cards. A blue
+ // floor, clothing, or table object can otherwise dwarf the true board region.
+ const L=lab.data32S,stats=st.data32S,seedScores=new Map();
+ for(const c of cards){
+  if(!c.poly||!c.center)continue;
+  const points=[c.center,...c.poly.map(p=>[(p[0]+c.center[0])/2,(p[1]+c.center[1])/2])],counts=new Map();
+  for(const [x,y] of points){const xx=Math.round(x),yy=Math.round(y);if(xx<0||yy<0||xx>=img.cols||yy>=img.rows)continue;
+   const id=L[yy*img.cols+xx];if(id&&stats[id*5+4]>1500&&stats[id*5+2]>80&&stats[id*5+3]>80)counts.set(id,(counts.get(id)||0)+1)
+  }
+  for(const [id,count] of counts)if(count>=2)seedScores.set(id,(seedScores.get(id)||0)+count/points.length);
+ }
+ if(seedScores.size)j=[...seedScores].sort((a,b)=>b[1]-a[1]||stats[b[0]*5+4]-stats[a[0]*5+4])[0][0];
+
  let ret=null;if(j){let [x,y,w,h,area]=Array.from(st.data32S.slice(j*5,j*5+5));if(area>1500&&w>80&&h>80){
   // Measure the lightly filtered sky pixels inside the largest connected candidate board.
   // A generous polygon envelope tolerates the ordinary detector's slightly noisy corners.
@@ -179,7 +192,7 @@ function verifyRecoveredCell(card,model,ak,bf,db){
   let a=matPts(rows.map(x=>x[0])),b=matPts(rows.map(x=>x[1])),mask=new cv.Mat(),m=cv.findHomography(a,b,cv.RANSAC,4,mask,800,.99);
   let n=Array.from(mask.data).reduce((s,x)=>s+(x?1:0),0);a.delete();b.delete();mask.delete();
   if(!m.empty()&&n>=12){let p=transform(rect,m),cen=transform([[W/2,H/2]],m)[0];let area=polyArea(p)/(W*H);
-   if(p.flat().every(Number.isFinite)&&convex(p)&&area>.55&&area<1.5&&distances(cen,[W/2,H/2])<45&&(!best||n>best.inliers))best={species:model.species[i],inliers:n}
+   if(p.flat().every(Number.isFinite)&&convex(p)&&area>.55&&area<1.5&&distances(cen,[W/2,H/2])<45&&(!best||n>best.inliers))best={species:model.species[i],inliers:n,localPoly:p}
   }m.delete();
  }
  for(let a of [g,k,d,empty,pairs])a.delete();
@@ -210,7 +223,25 @@ function recoverPerspective(img,model,region,partial=false){
    let poly=transform(offsets.map(p=>[p[0]+x,p[1]+y]),plane),center=transform([[x,y]],plane)[0];
    if(!poly.flat().every(Number.isFinite)||!convex(poly)||polyArea(poly)<1000||polyArea(poly)>img.cols*img.rows*.25||intersection(poly,[[0,0],[img.cols,0],[img.cols,img.rows],[0,img.rows]])/polyArea(poly)<.90)continue;
    let c=warpCard(img,poly),match=verifyRecoveredCell(c,model,ak,bf,db);
-   if(match){let id=recoveryRank(c,templates);cards.push({...match,...id,poly,center,grid:[x,y],recovered:true})}c.delete();
+   if(match){
+    let id=recoveryRank(c,templates),actualPoly=poly,actualCenter=center;
+    // A physical card can be slightly rotated within a lattice cell. If its
+    // numbers are uncertain, use the local artwork homography to straighten it.
+    if(id.uncertain&&match.inliers>=20&&match.localPoly){
+     const a=matPts(rect),b=matPts(poly),m=cv.getPerspectiveTransform(a,b);
+     const p=transform(match.localPoly,m);a.delete();b.delete();m.delete();
+     if(p.flat().every(Number.isFinite)&&convex(p)&&intersection(p,poly)/Math.min(polyArea(p),polyArea(poly))>.75&&intersection(p,[[0,0],[img.cols,0],[img.cols,img.rows],[0,img.rows]])/polyArea(p)>.96){
+      const straight=warpCard(img,p);let rank;try{rank=recoveryRank(straight,templates)}finally{straight.delete()}
+      if(rank.value&&rank.recoveryStrength>=1.6&&rank.recoveryMargin>=.18&&rank.votes.filter(v=>v===rank.value).length>=3){
+       const changed=id.value!==rank.value;
+       id={...rank,numberRefined:true,uncertain:changed||rank.uncertain};
+       actualPoly=p;actualCenter=p.reduce((a,b)=>[a[0]+b[0]/4,a[1]+b[1]/4],[0,0]);
+      }
+     }
+    }
+    const {localPoly,...identity}=match;
+    cards.push({...identity,...id,poly:actualPoly,center:actualCenter,grid:[x,y],recovered:true})
+   }c.delete();
   }
   for(let a of [ak,bf,db,plane])a.delete();
   if(cards.length<s.length)continue;
