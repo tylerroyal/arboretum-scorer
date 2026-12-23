@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='0.4.5', $=s=>document.getElementById(s);
+const VERSION='0.4.6', $=s=>document.getElementById(s);
 let worker,ready=false,job=0,active=null,photoImage=null,original=null,cards=[],history=[],selected=null,addCell=null,showOverlay=true,confirmed=false;
 let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board',moving=false,placingIssue=false,editorAnchor=null;
 const colors={'Blue Spruce':'#3c8c9b','Cassia':'#d4b94d','Cherry Blossom':'#cf7f9c','Dogwood':'#9d9c8f','Jacaranda':'#7953a1','Maple':'#d57630','Oak':'#9c7550','Royal Poinciana':'#bb4d4a','Tulip Poplar':'#8eae54','Willow':'#587e45'};
@@ -73,8 +73,11 @@ async function recheckNumbers(result,image,board){
  let corrections=await new Promise((resolve,reject)=>{let id=++job;active={id,resolve,reject};worker.postMessage({type:'refine',id,cards:crops},crops.map(c=>c.pixels))});
  for(const correction of corrections){
   const c=result.cards[correction.index];if(!c||result.cards.some((other,i)=>i!==correction.index&&other.species===c.species&&other.value===correction.value))continue;
-  // Keep the review flag: this value required an extra recognition attempt.
-  c.initialValue=c.value;c.value=correction.value;c.votes=correction.votes;c.margins=correction.margins;c.sourceNumberRefined=true;c.uncertain=true;
+  // A strong independently re-read number on well-identified artwork is
+  // sufficient. Keep the warning for weak artwork geometry or clipped cards.
+  c.initialValue=c.value;c.value=correction.value;c.votes=correction.votes;c.margins=correction.margins;c.sourceNumberRefined=true;
+  c.recoveryStrength=correction.recoveryStrength;c.recoveryMargin=correction.recoveryMargin;
+  c.uncertain=!(c.inliers>=20&&!c.clipped&&correction.recoveryStrength>=1.60&&correction.recoveryMargin>=.18&&correction.votes.filter(v=>v===correction.value).length>=3);
  }
  // Duplicate warnings describe the current guesses, not the discarded ones.
  if(duplicates.size){
@@ -84,6 +87,9 @@ async function recheckNumbers(result,image,board){
   if(!remaining.length)result.quality.reasons=result.quality.reasons.filter(r=>r!=='Duplicate species and value detected.');
  }
  result.quality.uncertain=result.cards.flatMap((c,i)=>c.uncertain||!c.value?[i]:[]);
+ result.quality.reasons=result.quality.reasons.filter(r=>!/^\d+ cards? needs? extra identity review\./.test(r));
+ const remainingUncertain=result.quality.uncertain.length;
+ if(remainingUncertain)result.quality.reasons.push(remainingUncertain+' card'+(remainingUncertain===1?' needs':'s need')+' extra identity review.');
 }
 
 async function run(source,limit=1500){
@@ -106,7 +112,7 @@ window.run=run;
 function draw(){
  let canvas=$('photo'),ctx=canvas.getContext('2d');if(!photoImage)return;
  ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(photoImage,0,0,canvas.width,canvas.height);if(!showOverlay)return;
- for(let c of cards){if(!c.poly)continue;ctx.beginPath();c.poly.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.strokeStyle=c.id===selected?'#ffffff':c.uncertain||c.clipped||!c.grid?'#e7a52b':'#2ba66e';ctx.lineWidth=c.id===selected?8:4;ctx.stroke();let x=Math.max(5,c.center[0]-44),y=Math.max(25,c.center[1]);ctx.fillStyle='#1d3027e6';ctx.fillRect(x,y-21,88,29);ctx.fillStyle='white';ctx.font='bold 23px sans-serif';ctx.textAlign='center';ctx.fillText(c.value??'?',x+44,y+1);ctx.textAlign='start'}
+ for(let c of cards){if(!c.poly)continue;ctx.beginPath();c.poly.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.strokeStyle=c.id===selected?'#ffffff':c.uncertain||c.placementUncertain||c.clipped||!c.grid?'#e7a52b':'#2ba66e';ctx.lineWidth=c.id===selected?8:4;ctx.stroke();let x=Math.max(5,c.center[0]-44),y=Math.max(25,c.center[1]);ctx.fillStyle='#1d3027e6';ctx.fillRect(x,y-21,88,29);ctx.fillStyle='white';ctx.font='bold 23px sans-serif';ctx.textAlign='center';ctx.fillText(c.value??'?',x+44,y+1);ctx.textAlign='start'}
 }
 const sameGrid=(a,b)=>!!a&&!!b&&a[0]===b[0]&&a[1]===b[1];
 function boardBounds(expand=0,extra=null){
@@ -145,6 +151,7 @@ $('chooseSpecies').onclick=()=>setSpeciesPicker($('speciesChoices').hidden);
 function refreshSelection(){for(const cell of $('grid').children){cell.classList.toggle('selected',!!selected&&cell.dataset.id===selected);cell.classList.toggle('move-destination',!!draft?.grid&&cell.dataset.grid===draft.grid.join(',')&&cell.dataset.id!==selected)}draw()}
 function openEditor(c,position=null,anchor=null){
  draft={id:c?.id??null,species:c?.species??null,value:c?.value??null,grid:c?.grid?[...c.grid]:position?[...position]:null};
+ $('editReview').textContent=c?[c.uncertain?'Check species and number.':'',c.placementUncertain?'Check suggested placement. Move if needed, or Save to confirm.':''].filter(Boolean).join(' '):'';
  $('editorTitle').textContent=c?'Edit card':'Add card';$('remove').hidden=!c;
  $('speciesChoices').replaceChildren();for(const name of species){
   const b=document.createElement('button');b.type='button';b.className='species-choice';b.dataset.species=name;b.style.setProperty('--tree',colors[name]);let dot=document.createElement('span');dot.className='dot';dot.setAttribute('aria-hidden','true');let label=document.createElement('span');label.textContent=name;b.append(dot,label);b.onclick=()=>{draft.species=name;updateDraft();setSpeciesPicker(false)};$('speciesChoices').append(b);
@@ -182,6 +189,7 @@ function updateDraft(){
 $('moveCard').onclick=()=>{
  if(!draft)return;
  // Keep the unsaved draft, but select its destination on the real board.
+ const card=cards.find(c=>c.id===draft.id);placingIssue=!!card?.placementUncertain&&card.species===draft.species&&card.value===draft.value&&!card.uncertain;
  $('editor').close();editorAnchor=null;moving=true;adding=false;setReviewView('board');render();
  $('gridScroll').scrollIntoView({block:'nearest',inline:'nearest'});
 };
@@ -197,7 +205,7 @@ function placeDraft(x,y,anchor){
  if(placingIssue&&!draftProblems().length){
   // Preserve any unresolved identity warning; this verifies position only.
   const c=cards.find(c=>c.id===draft.id);
-  if(c){saveUndo();c.grid=[x,y];c.manual=true;dismissEditor(false);render();return}
+  if(c){saveUndo();c.grid=[x,y];c.manual=true;c.placementUncertain=false;dismissEditor(false);render();return}
  }
  placingIssue=false;
  // Keep the expanded grid while the popup is anchored to its clicked destination.
@@ -209,7 +217,7 @@ $('editor').addEventListener('click',e=>{if(e.target===$('editor')){const r=$('e
 $('cancelEdit').onclick=()=>dismissEditor();
 $('editForm').onsubmit=e=>{
  e.preventDefault();if(!draft||draftProblems().length)return;saveUndo();
- let c=cards.find(c=>c.id===draft.id),next={species:draft.species,value:draft.value,grid:[...draft.grid],manual:true,uncertain:false,clipped:false};
+ let c=cards.find(c=>c.id===draft.id),next={species:draft.species,value:draft.value,grid:[...draft.grid],manual:true,uncertain:false,placementUncertain:false,clipped:false};
  if(c)Object.assign(c,next);else cards.push({...next,id:'manual-'+Date.now()+'-'+history.length});
  adding=false;dismissEditor(false);render();
 };
@@ -219,7 +227,7 @@ function renderGrid(){
  for(let y=b.top;y<=b.bottom;y++)for(let x=b.left;x<=b.right;x++){
   let list=cards.filter(c=>sameGrid(c.grid,[x,y])),c=list[0],el=document.createElement('button');el.className='cell';el.type='button';el.dataset.grid=x+','+y;let location='column '+(x-b.left+1)+' row '+(y-b.top+1);
   if(c){
-   el.classList.add('filled');el.dataset.id=c.id;el.style.setProperty('--tree',colors[c.species]);if(c.uncertain||c.clipped||!c.value||list.length>1)el.classList.add('review');if(list.some(v=>v.id===selected))el.classList.add('selected');
+   el.classList.add('filled');el.dataset.id=c.id;el.style.setProperty('--tree',colors[c.species]);if(c.uncertain||c.placementUncertain||c.clipped||!c.value||list.length>1)el.classList.add('review');if(c.placementUncertain||c.uncertain)el.title=[c.placementUncertain?'Check placement':'',c.uncertain?'Check identity':''].filter(Boolean).join(' · ');if(list.some(v=>v.id===selected))el.classList.add('selected');
    let num=document.createElement('span');num.className='num';num.textContent=c.value??'?';let sp=document.createElement('span');sp.className='sp';sp.textContent=(b.right-b.left+1>=6?({'Jacaranda':'Jacar.','Royal Poinciana':'Royal P.'}[c.species]||c.species):c.species)+(list.length>1?' +'+(list.length-1):'');el.append(num,sp);el.disabled=moving&&c.id!==draft?.id;el.onclick=()=>moving?placeDraft(x,y,el):choose(c,el);el.setAttribute('aria-label',c.species+' '+(c.value??'unknown')+' '+location);
   }else{
    let available=moving||adjacent(x,y);el.disabled=!available;let p=document.createElement('span');p.className='plus';p.textContent=available?'+':'';el.append(p);el.classList.toggle('add-target',(adding||moving)&&available);el.onclick=()=>moving?placeDraft(x,y,el):addAt(x,y,el);el.setAttribute('aria-label',(moving?'Place card ':'Add card ')+location);
@@ -246,11 +254,15 @@ function validate(){
  return [...new Set(problems)];
 }
 function render(){
- if(!original)return;let q=original.quality,notice=$('warning'),flagged=cards.filter(c=>c.uncertain||c.clipped||!c.value||!c.grid).length;
+ if(!original)return;let q=original.quality,notice=$('warning'),flagged=cards.filter(c=>c.uncertain||c.placementUncertain||c.clipped||!c.value||!c.grid).length;
  notice.className='notice '+q.status;notice.replaceChildren();let title=document.createElement('strong');
  title.textContent=q.status==='retake'?'Retake recommended':flagged?flagged+' card'+(flagged===1?' needs':'s need')+' review':q.status==='review'?'Double-check the board':'Check that every card is present';
  notice.append(title);
- if(q.reasons.length){let details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Scan details';details.append(summary);let ul=document.createElement('ul');for(let msg of q.reasons){let li=document.createElement('li');li.textContent=msg;ul.append(li)}details.append(ul);notice.append(details);if(q.status==='retake')details.open=true;}
+ const reasons=q.reasons.filter(r=>!/^\d+ cards? (needs? extra identity review|has a suggested position|have suggested positions)/.test(r));
+ const identityCount=cards.filter(c=>c.uncertain||!c.value).length,placementCount=cards.filter(c=>c.placementUncertain).length;
+ if(identityCount)reasons.push(identityCount+' card'+(identityCount===1?' needs':'s need')+' identity review.');
+ if(placementCount)reasons.push(placementCount+' card'+(placementCount===1?' has a suggested position':'s have suggested positions')+' to verify.');
+ if(reasons.length){let details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Scan details';details.append(summary);let ul=document.createElement('ul');for(let msg of reasons){let li=document.createElement('li');li.textContent=msg;ul.append(li)}details.append(ul);notice.append(details);if(q.status==='retake')details.open=true;}
  $('stats').textContent=cards.length+' cards'+(history.length?' · '+history.length+' edits':'');
  let problems=validate();$('countCheck').hidden=!q.incomplete;
  if(q.incomplete&&(!Number.isInteger(Number($('physicalCount').value))||Number($('physicalCount').value)!==cards.length))problems.push('Enter the actual card count and make the grid match.');

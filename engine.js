@@ -90,16 +90,22 @@ function quality(res,width,height){
   if(c.grid){let key=c.grid.join(',');if(cells.has(key))collisions.push([cells.get(key),i]);else cells.set(key,i)}
   for(let j=0;j<i;j++){let d=cards[j];if(intersection(c.poly,d.poly)/Math.min(area,polyArea(d.poly))>.15)overlaps.push([j,i])}
  }
- const dis=res.disconnected, severe=(!n||collisions.length>0||overlaps.length>0||res.conflicts.length>0||dis>Math.max(1,n*.2));
+ const dis=res.disconnected,placements=cards.flatMap((c,i)=>c.placementUncertain?[i]:[]);
+ // A single displaced edge card may overlap in the photograph while still
+ // having a uniquely plausible logical cell. Review, rather than force a
+ // retake, only when every overlap involves that one tentative placement.
+ const localizedOverlap=res.layoutRecovered&&placements.length===1&&dis===0&&!collisions.length&&!res.conflicts.length&&overlaps.every(pair=>pair.includes(placements[0]));
+ const severe=(!n||collisions.length>0||(overlaps.length>0&&!localizedOverlap)||res.conflicts.length>0||dis>Math.max(1,n*.2));
  const reasons=[];
  if(!n)reasons.push('No recognizable cards. Fill the frame with one board and use good lighting.');
- if(overlaps.length)reasons.push('Some cards appear to overlap. Spread them out in their original grid.');
+ if(overlaps.length)reasons.push(localizedOverlap?'A card overlaps another in the photo. Verify its suggested grid position.':'Some cards appear to overlap. Spread them out in their original grid.');
  if(collisions.length||res.conflicts.length)reasons.push('The detected grid has conflicting positions.');
  if(dis)reasons.push(dis+' card'+(dis===1?' is':'s are')+' outside the connected board.');
  if(clipped.length)reasons.push(clipped.length+' card'+(clipped.length===1?' extends':'s extend')+' beyond the photo edge. Retake with the whole board in frame, or verify carefully.');
  if(duplicates.length)reasons.push('Duplicate species and value detected.');
  if(uncertain.length)reasons.push(uncertain.length+' card'+(uncertain.length===1?' needs':'s need')+' extra identity review.');
- return {status:severe?'retake':reasons.length?'review':'ready',reasons,clipped,uncertain,overlaps,collisions,duplicates};
+ if(placements.length)reasons.push(placements.length+' card'+(placements.length===1?' has a suggested position':'s have suggested positions')+' to verify.');
+ return {status:severe?'retake':reasons.length?'review':'ready',reasons,clipped,uncertain,placements,overlaps,collisions,duplicates};
 }
 function scanMat(img,model){
  let begin=performance.now(),result=detect(img,model),grid=reconstruct(result.cards);
@@ -363,10 +369,29 @@ function recoverMixedLayout(result){
  }
  const oldUnique=new Set(cards.filter(c=>c.grid).map(c=>c.grid.join(','))).size;
  if(component.length<Math.max(4,Math.ceil(n*.75),oldUnique)||(!result.conflicts.length&&!q.collisions.length&&component.length<=oldUnique))return false;
- const min=[Math.min(...component.map(m=>m.grid[0])),Math.min(...component.map(m=>m.grid[1]))];
- for(const c of cards)delete c.grid;
- for(const m of component)cards[m.i].grid=m.grid.map((v,j)=>v-min[j]);
- result.conflicts=[];result.disconnected=n-component.length;result.layoutRecovered=true;
+ // Infer a tentative position only with a strong existing lattice, a free
+ // orthogonally adjacent cell, and a meaningful distance gap to any alternative.
+ // Do not chain tentative placements, or choose a less plausible vacant cell
+ // when the most plausible cell is occupied.
+ const origin=[0,1].map(j=>median(component.map(m=>pts[m.i][j]-m.grid[j]*step[j])));
+ const occupied=new Set(component.map(m=>m.grid.join(','))),placed=new Set(component.map(m=>m.i)),proposals=[];
+ for(let i=0;i<n;i++){
+  if(placed.has(i)||cards[i].inliers<15)continue;
+  const t=pts[i].map((p,j)=>(p-origin[j])/step[j]),x=Math.round(t[0]),y=Math.round(t[1]),options=[];
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const grid=[x+dx,y+dy];options.push({grid,error:distances(t,grid)})}
+  options.sort((a,b)=>a.error-b.error);
+  const best=options[0],key=best.grid.join(',');
+  if(best.error>.55||options[1].error-best.error<.15||occupied.has(key))continue;
+  if(![[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>occupied.has([best.grid[0]+dx,best.grid[1]+dy].join(','))))continue;
+  proposals.push({i,grid:best.grid,error:best.error});
+ }
+ // Keep both unplaced if they compete for the same suggested cell.
+ const suggested=proposals.filter(p=>proposals.filter(q=>q.grid.join(',')===p.grid.join(',')).length===1);
+ const all=[...component,...suggested],min=[Math.min(...all.map(m=>m.grid[0])),Math.min(...all.map(m=>m.grid[1]))];
+ for(const c of cards){delete c.grid;delete c.placementUncertain}
+ for(const m of all)cards[m.i].grid=m.grid.map((v,j)=>v-min[j]);
+ for(const m of suggested){cards[m.i].placementUncertain=true;cards[m.i].placementResidual=m.error}
+ result.conflicts=[];result.disconnected=n-all.length;result.layoutRecovered=true;
  return true;
 }
 
@@ -382,6 +407,10 @@ scanMat=function(img,model,onProgress){
  const missing=e=>e&&e.bluePixels>=1800&&e.coveredFraction<.90;
  const incomplete=original.cards.length<3||missing(evidence);
  const scattered=original.cards.length>=4&&(original.quality.overlaps.length>0||original.quality.collisions.length>0||original.disconnected>Math.max(1,original.cards.length*.2));
+ if(incomplete&&scattered&&original.quality.status!=='retake'){
+  original.quality.status='retake';original.quality.incomplete=true;
+  original.quality.reasons.unshift('More cards may be visible than recognized. Retake or enter the actual card count and verify the grid.');
+ }
  if(incomplete&&!scattered){
   // A tightly framed retry is much cheaper than a full perspective search.
   let zoom;try{if(onProgress)onProgress("Checking the board more closely…");zoom=recoverZoom(img,model,evidence,original)}catch(e){console.warn('Board zoom recovery failed:',e)}

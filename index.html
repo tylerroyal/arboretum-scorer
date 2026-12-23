@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-app-version="0.4.5">
+<html lang="en" data-app-version="0.4.6">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#203b2d"><meta name="apple-mobile-web-app-capable" content="yes">
@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="app-header">
- <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.5</div></div></div>
+ <div class="brand"><img src="icon-192.png" alt="" width="38" height="38"><div><h1>Arboretum</h1><div class="build">Scorer · v0.4.6</div></div></div>
  <div class="header-right"><span id="offline" class="pill">Preparing offline…</span><button id="gameNav" class="header-button" hidden>Scores <span id="gameCount">0</span></button></div>
 </header>
 <main>
@@ -67,6 +67,7 @@
   <div class="popover-body">
    <button type="button" id="chooseSpecies" class="species-trigger secondary" aria-expanded="false"><span id="editBadge" class="species-dot" aria-hidden="true"></span><span id="editorSubtitle">Choose tree</span><span aria-hidden="true">⌄</span></button>
    <div id="speciesChoices" class="species-choices" hidden></div>
+   <p id="editReview" class="hint"></p>
    <fieldset><legend>Number</legend><div id="valueChoices" class="value-choices"></div></fieldset>
    <p id="editError" class="validation" role="status"></p>
   </div>

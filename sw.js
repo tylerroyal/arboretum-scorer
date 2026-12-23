@@ -1,4 +1,4 @@
-const VERSION='0.4.5',CACHE='arboretum-scan-lab-'+VERSION;
+const VERSION='0.4.6',CACHE='arboretum-scan-lab-'+VERSION;
 const FILES=['./','./index.html','./app.js','./scoring.js','./scoring-ui.js','./style.css','./worker.js','./engine.js','./opencv.js','./model.json','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const url=f=>new URL(f,self.registration.scope);
 self.addEventListener('install',e=>e.waitUntil((async()=>{
