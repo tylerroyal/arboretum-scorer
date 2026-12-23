@@ -305,9 +305,79 @@ function recoverZoom(img,model,region,original){
  }finally{roi.delete();zoom.delete()}
 }
 
+// Mixed upright/upside-down cards have opposite local coordinate axes. Use
+// a shared, rotation-independent lattice only when their original grid conflicts.
+// Loose or genuinely ambiguous cards stay unplaced, and overlap checks still run.
+function recoverMixedLayout(result){
+ const cards=result.cards,n=cards.length,q=result.quality;
+ if(n<4||!(result.conflicts.length||q.collisions.length||result.disconnected))return false;
+ const vector=(p,a,b,c,d)=>[(p[b][0]-p[a][0]+p[d][0]-p[c][0])/2,(p[b][1]-p[a][1]+p[d][1]-p[c][1])/2];
+ const dims=cards.map(c=>{const u=vector(c.poly,0,1,3,2),v=vector(c.poly,0,3,1,2);return {w:Math.hypot(...u),h:Math.hypot(...v),angle:Math.atan2(u[1],u[0])}});
+ const ref=dims[cards.reduce((best,c,i)=>c.inliers>cards[best].inliers?i:best,0)].angle;
+ const axial=a=>((a+Math.PI/2)%Math.PI+Math.PI)%Math.PI-Math.PI/2;
+ const angle=ref+median(dims.map(d=>axial(d.angle-ref)));
+ // Require genuinely opposing card headings and a coherent dominant board axis.
+ if(!dims.some(d=>Math.cos(d.angle-angle)>.8)||!dims.some(d=>Math.cos(d.angle-angle)<-.8))return false;
+ if(dims.filter(d=>Math.abs(axial(d.angle-angle))<Math.PI/6).length<Math.ceil(n*.75))return false;
+ let ux=Math.cos(angle),uy=Math.sin(angle);
+ if((Math.abs(ux)>=Math.abs(uy)?ux:uy)<0){ux=-ux;uy=-uy}
+ const vx=-uy,vy=ux,w=median(dims.map(d=>d.w)),h=median(dims.map(d=>d.h));
+ if(w<20||h<20||dims.filter(d=>Math.abs(d.w/w-1)<.28&&Math.abs(d.h/h-1)<.28).length<Math.ceil(n*.75))return false;
+ const pts=cards.map(c=>[c.center[0]*ux+c.center[1]*uy,c.center[0]*vx+c.center[1]*vy]);
+ const xs=[],ys=[];
+ for(let i=0;i<n;i++)for(let j=0;j<i;j++){
+  const dx=Math.abs(pts[i][0]-pts[j][0]),dy=Math.abs(pts[i][1]-pts[j][1]);
+  if(dx>w*.72&&dx<w*1.35&&dy<h*.25)xs.push(dx);
+  if(dy>h*.75&&dy<h*1.35&&dx<w*.25)ys.push(dy);
+ }
+ const step=[xs.length?median(xs):w,ys.length?median(ys):h];
+ // Fit a consensus phase, never force a displaced card into a cell.
+ function fit(origin){
+  const slots=new Map();
+  for(let i=0;i<n;i++){
+   const t=pts[i].map((p,j)=>(p-origin[j])/step[j]),grid=t.map(Math.round),error=distances(t,grid);
+   if(error>.32)continue;
+   const key=grid.join(','),item={i,grid,error};
+   if(!slots.has(key))slots.set(key,[]);
+   slots.get(key).push(item);
+  }
+  // Colliding candidates are ambiguous; neither is silently dropped.
+  const matched=[...slots.values()].filter(a=>a.length===1).map(a=>a[0]);
+  return {matched,error:matched.reduce((a,b)=>a+b.error,0)};
+ }
+ let best=null;
+ for(const p of pts){
+  let proposal=fit(p);if(!proposal.matched.length)continue;
+  const refined=[0,1].map(j=>median(proposal.matched.map(m=>pts[m.i][j]-m.grid[j]*step[j])));
+  proposal=fit(refined);
+  if(!best||proposal.matched.length>best.matched.length||(proposal.matched.length===best.matched.length&&proposal.error<best.error))best=proposal;
+ }
+ if(!best||best.matched.length<Math.max(4,Math.ceil(n*.75)))return false;
+ // Require one orthogonally connected set; isolated cards remain unplaced.
+ const byCell=new Map(best.matched.map(m=>[m.grid.join(','),m])),seen=new Set();let component=[];
+ for(const m of best.matched){
+  if(seen.has(m.i))continue;
+  let group=[],queue=[m];seen.add(m.i);
+  while(queue.length){const a=queue.shift();group.push(a);for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){const b=byCell.get([a.grid[0]+dx,a.grid[1]+dy].join(','));if(b&&!seen.has(b.i)){seen.add(b.i);queue.push(b)}}}
+  if(group.length>component.length)component=group;
+ }
+ const oldUnique=new Set(cards.filter(c=>c.grid).map(c=>c.grid.join(','))).size;
+ if(component.length<Math.max(4,Math.ceil(n*.75),oldUnique)||(!result.conflicts.length&&!q.collisions.length&&component.length<=oldUnique))return false;
+ const min=[Math.min(...component.map(m=>m.grid[0])),Math.min(...component.map(m=>m.grid[1]))];
+ for(const c of cards)delete c.grid;
+ for(const m of component)cards[m.i].grid=m.grid.map((v,j)=>v-min[j]);
+ result.conflicts=[];result.disconnected=n-component.length;result.layoutRecovered=true;
+ return true;
+}
+
 scanMat=function(img,model,onProgress){
  let t=performance.now(),original=normalScan(img,model),evidence=skyRegion(img,original.cards);
  refineWeakNumbers(img,original,model);
+ if(recoverMixedLayout(original)){
+  original.quality=quality(original,img.cols,img.rows);
+  if(original.quality.status==='ready')original.quality.status='review';
+  original.quality.reasons.unshift('Mixed card directions: grid estimated from the common board alignment. Verify all positions.');
+ }
  original.coverage=evidence?.coveredFraction??null;
  const missing=e=>e&&e.bluePixels>=1800&&e.coveredFraction<.90;
  const incomplete=original.cards.length<3||missing(evidence);

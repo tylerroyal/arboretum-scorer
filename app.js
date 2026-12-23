@@ -1,7 +1,7 @@
 'use strict';
-const VERSION='0.4.4', $=s=>document.getElementById(s);
+const VERSION='0.4.5', $=s=>document.getElementById(s);
 let worker,ready=false,job=0,active=null,photoImage=null,original=null,cards=[],history=[],selected=null,addCell=null,showOverlay=true,confirmed=false;
-let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board',moving=false,editorAnchor=null;
+let stage='start',lastBoardStage='start',adding=false,draft=null,reviewView='board',moving=false,placingIssue=false,editorAnchor=null;
 const colors={'Blue Spruce':'#3c8c9b','Cassia':'#d4b94d','Cherry Blossom':'#cf7f9c','Dogwood':'#9d9c8f','Jacaranda':'#7953a1','Maple':'#d57630','Oak':'#9c7550','Royal Poinciana':'#bb4d4a','Tulip Poplar':'#8eae54','Willow':'#587e45'};
 let species=Object.keys(colors);
 function status(message,working=false){$('status').textContent=message;$('status').classList.toggle('working',working)}
@@ -53,11 +53,12 @@ function scanPixels(data){return new Promise((resolve,reject)=>{let id=++job;act
 // Crop a few flagged cards from the source image at native detail. The browser
 // never copies the full-resolution photograph into the worker.
 async function recheckNumbers(result,image,board){
- if(result.quality.status==='retake')return;
+ const duplicates=new Set((result.quality.duplicates||[]).flat());
+ if(result.quality.status==='retake'&&!duplicates.size&&!result.layoutRecovered)return;
  const sx=image.width/board.width,sy=image.height/board.height,crops=[];
  for(const [index,c] of result.cards.entries()){
-  if(!c.uncertain||c.clipped||!c.poly)continue;
-  if(c.recoveryStrength>=1.60&&c.recoveryMargin>=.18&&c.votes?.length>=3&&c.votes.every(v=>v===c.value))continue;
+  if((!c.uncertain&&!duplicates.has(index))||c.clipped||!c.poly)continue;
+  if(!duplicates.has(index)&&c.recoveryStrength>=1.60&&c.recoveryMargin>=.18&&c.votes?.length>=3&&c.votes.every(v=>v===c.value))continue;
   const xs=c.poly.map(p=>p[0]*sx),ys=c.poly.map(p=>p[1]*sy);
   const pad=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))*.24;
   const x=Math.max(0,Math.floor(Math.min(...xs)-pad)),y=Math.max(0,Math.floor(Math.min(...ys)-pad)),w=Math.min(image.width,Math.ceil(Math.max(...xs)+pad))-x,h=Math.min(image.height,Math.ceil(Math.max(...ys)+pad))-y;
@@ -73,8 +74,16 @@ async function recheckNumbers(result,image,board){
  for(const correction of corrections){
   const c=result.cards[correction.index];if(!c||result.cards.some((other,i)=>i!==correction.index&&other.species===c.species&&other.value===correction.value))continue;
   // Keep the review flag: this value required an extra recognition attempt.
-  c.initialValue=c.value;c.value=correction.value;c.votes=correction.votes;c.margins=correction.margins;c.sourceNumberRefined=true;
+  c.initialValue=c.value;c.value=correction.value;c.votes=correction.votes;c.margins=correction.margins;c.sourceNumberRefined=true;c.uncertain=true;
  }
+ // Duplicate warnings describe the current guesses, not the discarded ones.
+ if(duplicates.size){
+  const ids=new Map(),remaining=[];
+  for(const [i,c] of result.cards.entries()){if(!c.value)continue;const key=c.species+':'+c.value;if(ids.has(key))remaining.push([ids.get(key),i]);else ids.set(key,i)}
+  result.quality.duplicates=remaining;
+  if(!remaining.length)result.quality.reasons=result.quality.reasons.filter(r=>r!=='Duplicate species and value detected.');
+ }
+ result.quality.uncertain=result.cards.flatMap((c,i)=>c.uncertain||!c.value?[i]:[]);
 }
 
 async function run(source,limit=1500){
@@ -176,13 +185,25 @@ $('moveCard').onclick=()=>{
  $('editor').close();editorAnchor=null;moving=true;adding=false;setReviewView('board');render();
  $('gridScroll').scrollIntoView({block:'nearest',inline:'nearest'});
 };
+// A recognized card without a reliable cell only needs a position tap.
+function beginIssuePlacement(c){
+ selected=c.id;draft={id:c.id,species:c.species,value:c.value,grid:c.grid?[...c.grid]:null};
+ moving=true;placingIssue=true;adding=false;editorAnchor=null;setReviewView('board');render();
+ $('gridScroll').scrollIntoView({block:'nearest',inline:'nearest'});
+}
 function placeDraft(x,y,anchor){
  if(!moving||!draft)return;
  draft.grid=[x,y];moving=false;
+ if(placingIssue&&!draftProblems().length){
+  // Preserve any unresolved identity warning; this verifies position only.
+  const c=cards.find(c=>c.id===draft.id);
+  if(c){saveUndo();c.grid=[x,y];c.manual=true;dismissEditor(false);render();return}
+ }
+ placingIssue=false;
  // Keep the expanded grid while the popup is anchored to its clicked destination.
  adding=true;showEditor(anchor,!draft.species);
 }
-function dismissEditor(redraw=true){selected=null;addCell=null;draft=null;moving=false;adding=false;editorAnchor=null;if($('editor').open)$('editor').close();if(redraw&&original)render()}
+function dismissEditor(redraw=true){selected=null;addCell=null;draft=null;moving=false;placingIssue=false;adding=false;editorAnchor=null;if($('editor').open)$('editor').close();if(redraw&&original)render()}
 $('editor').addEventListener('cancel',e=>{e.preventDefault();dismissEditor()});
 $('editor').addEventListener('click',e=>{if(e.target===$('editor')){const r=$('editor').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissEditor()}});
 $('cancelEdit').onclick=()=>dismissEditor();
@@ -206,8 +227,17 @@ function renderGrid(){
  }
  scroll.scrollLeft=left;
  let u=$('unplaced');u.replaceChildren();let issues=cards.filter(c=>!c.grid||cards.filter(d=>sameGrid(d.grid,c.grid)).length>1);
- for(let c of issues){let b=document.createElement('button');b.className='secondary';b.textContent=c.species+' '+(c.value??'?')+(c.grid?' · collision':' · unplaced');b.disabled=moving;b.onclick=()=>choose(c,b);u.append(b)}
- $('add').setAttribute('aria-pressed',String(adding||moving));$('add').textContent=moving?'Cancel move':adding?'Cancel add':'+ Add card';$('boardHint').textContent=moving?'Tap an empty space to move this card.':adding?'Tap a highlighted empty space to add a card.':'Tap a card to edit it. Tap an empty space to add one.';
+ if(issues.length){const title=document.createElement('strong');title.className='issue-title';title.textContent=issues.length===1?'1 card needs placement':issues.length+' cards need placement';u.append(title)}
+ for(let c of issues){
+  const row=document.createElement('div');row.className='issue-row';row.style.setProperty('--tree',colors[c.species]??'#8a9e89');
+  const name=c.species+' '+(c.value??'?'),place=document.createElement('button'),edit=document.createElement('button');
+  place.type=edit.type='button';place.className='issue-place';edit.className='secondary';
+  place.textContent=(placingIssue&&selected===c.id?'Placing ':'Place ')+name;
+  place.disabled=moving;place.onclick=()=>beginIssuePlacement(c);
+  edit.textContent='Edit / remove';edit.setAttribute('aria-label','Edit or remove '+name);edit.disabled=moving;edit.onclick=()=>choose(c,edit);
+  row.append(place,edit);u.append(row);
+ }
+ $('add').setAttribute('aria-pressed',String(adding||moving));$('add').textContent=moving?(placingIssue?'Cancel placement':'Cancel move'):adding?'Cancel add':'+ Add card';$('boardHint').textContent=moving?(placingIssue?'Tap where '+draft.species+' '+(draft.value??'?')+' belongs.':'Tap an empty space to move this card.'):adding?'Tap a highlighted empty space to add a card.':'Tap a card to edit it. Tap an empty space to add one.';
 }
 function validate(){
  let problems=[];if(!cards.length)problems.push('No cards.');if(cards.some(c=>!c.value||!c.grid))problems.push('Every card needs a value and position.');

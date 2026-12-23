@@ -1,4 +1,4 @@
-# Arboretum Camera Scorer — v0.4.4 (beta)
+# Arboretum Camera Scorer — v0.4.5 (beta)
 
 An unofficial, independently developed scoring companion for the physical Arboretum card game. It is not affiliated with its designer or publisher, and does not reproduce the game or its card artwork.
 
@@ -16,6 +16,7 @@ Camera recognition and score calculations run locally in the browser. The app do
 Use GitHub Pages, **Deploy from a branch**, main, / (root). No backend or build step is needed. All runtime dependencies and assets are bundled. For changes, update the version and cache manifest together.
 
 ## Technical notes
+- v0.4.5 recovers conflicting grids with mixed 180° card directions using a common camera-plane alignment. The recovery requires a connected, uniquely assigned consensus; displaced cards stay unplaced, and overlaps still require correction or retake before scoring. Tap Place and then an empty grid cell to commit a recognized card’s position directly; Edit / remove handles wrong identities or false detections. Duplicate identities are rechecked against the original photo even when the scan requires retaking. Run `python tests/mixed_orientation_test.py /path/to/private-fixtures` for the rotated/overlapping board and injected duplicate-number regression.
 - v0.4.4 rechecks uncertain digits against the original-resolution photo in a local worker, using padded card crops and multiple corner votes. A corrected number remains flagged until reviewed. Run `python tests/source_number_test.py /path/to/private-fixtures` for the distant-photo and simulated low-confidence Maple misread regression.
 - v0.4.3 prioritizes candidate regions associated with identified cards, so unrelated blue objects do not dominate board recovery. In perspective recovery, weak digits on slightly rotated cards are rechecked using local artwork geometry. Online update checks use an uncached release manifest; update.html explicitly installs and verifies the current offline bundle without clearing unrelated site data. Always update VERSION, release.json, index.html marker, and the service worker together. Test an installed older release with `python tests/update_test.py /path/to/v0.4.0`.
 - v0.4.2 retries incomplete scans by cropping and enlarging the likely board before the more expensive perspective recovery. The crop result must improve the count, agree with confident detections, form a connected board, and cover the likely card region. Weak corner-number reads are checked with the multi-threshold numeric matcher. All recovered boards still require review.

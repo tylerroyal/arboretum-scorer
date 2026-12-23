@@ -41,3 +41,6 @@ main{max-width:1120px;margin:auto;padding:20px 16px calc(112px + var(--safe-bott
 @media(orientation:landscape) and (max-height:500px){.card-popover .species-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .update-notice{max-width:900px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}.update-notice span{font-weight:650}.update-link{text-align:center}.update-link button{font-size:.8rem;color:var(--muted)}
+
+/* Direct placement of recognized cards with an unresolved position. */
+#unplaced{display:grid;gap:7px}.issue-title{font-size:.85rem}.issue-row{display:flex;gap:6px;align-items:stretch}.issue-place{flex:1;text-align:left;border:1px solid #cbd8c6;border-left:4px solid var(--tree);background:#edf4e8;color:var(--ink);border-radius:9px;font-weight:700}.issue-row .secondary{flex-shrink:0}.issue-place:disabled{opacity:.65}
